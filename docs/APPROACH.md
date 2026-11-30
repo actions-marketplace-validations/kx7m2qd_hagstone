@@ -69,8 +69,8 @@ the Korean guideline) moves later.
 
 | Capability | Status | Engine (license to verify before wrapping) |
 |---|---|---|
-| SAST: JavaScript/TypeScript, Python | ✅ 59 rules (31 JS/TS, 28 Python), taint-aware | Opengrep + our rules |
-| SAST: Java | ✅ 24 rules (OWASP Benchmark for Java categories plus the CWE Top 25 launch set), same-file and cross-file taint | Opengrep + our rules + method summaries |
+| SAST: JavaScript/TypeScript, Python | ✅ 63 rules (34 JS/TS, 29 Python), same-file and cross-file taint | Opengrep + our rules + function summaries (`dyn-xfile.ts`) |
+| SAST: Java | ✅ 26 rules (OWASP Benchmark for Java categories plus the CWE Top 25 launch set), same-file and cross-file taint | Opengrep + our rules + method summaries |
 | SAST: Go, C#, PHP, Kotlin, Ruby | ❌ | Opengrep + our rules |
 | SAST: C/C++ | ❌ (last: memory bugs need different analysis) | TBD |
 | Dependency vulnerabilities (SCA) + reachability | ✅ | OSV-Scanner |
@@ -222,8 +222,12 @@ check, in all three languages; coverage 51/51 (rules, tests, bench cases, real-p
   common framework mistakes are caught (unprotected routes, `permitAll`, lookups by a request id with
   no ownership check). Measured by `npm run coverage:cwe`; 2026-11-25: 21/51, after batch 1: 27/51, after batches 2-3: **51/51**. Estimated 40-60 new
   rules (~100-110 total). Go, PHP and others come after launch.
-- Cross-file taint: Java has our own summary layer (`java-xfile.ts`); reuse that design for the next
-  languages before reaching for a deeper engine.
+- Cross-file taint: Java has our own summary layer (`java-xfile.ts`); JS/TS and Python got the same
+  design on 2026-11-30 (`dyn-xfile.ts`): calls are tied to their definition through the caller's
+  import of the defining module, since there are no static types. Recall check on vulnerable apps:
+  DVPWA view → DAO SQL injection, NodeGoat routes → DAO NoSQL injections; no new findings on the clean
+  corpus; Opengrep time ~1.5-2x on large repos (round 1 shares the plain pass's process). Reuse this
+  design for the next languages before reaching for a deeper engine.
 - Rule metadata gains local guideline mappings (Indian frameworks first; see the market decision) alongside
   CWE and OWASP, starting with whichever market we focus on first.
 - AI-app rules, continuing: LLM output → SQL/shell/eval sinks, prompt-injection paths, unsafe model

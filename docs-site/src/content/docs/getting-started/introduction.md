@@ -13,7 +13,7 @@ npx hagstone scan .
 
 | Check | Engine | What it reports |
 |---|---|---|
-| **Code** | [Opengrep](https://github.com/opengrep/opengrep) with Hagstone's own rules | Injection, XSS, unsafe deserialization, path traversal, SSRF, missing auth and more, in JavaScript/TypeScript, Python and Java. Java follows data across files. |
+| **Code** | [Opengrep](https://github.com/opengrep/opengrep) with Hagstone's own rules | Injection, XSS, unsafe deserialization, path traversal, SSRF, missing auth and more, in JavaScript/TypeScript, Python and Java, following data across files. |
 | **Dependencies** | [OSV-Scanner](https://github.com/google/osv-scanner) | Packages with known vulnerabilities, one finding per package version, with the version that fixes them. |
 | **Secrets** | [Gitleaks](https://github.com/gitleaks/gitleaks) | API keys, tokens and credentials committed to the code. Values are redacted everywhere. |
 | **Supply chain** | `pkgrisk` (built into Hagstone) | Packages that don't exist, typosquats, brand-new packages and versions, install scripts, known-malicious packages. npm and PyPI. |

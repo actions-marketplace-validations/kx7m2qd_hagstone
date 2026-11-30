@@ -9,8 +9,8 @@ nothing: vulnerabilities are matched against databases you download once with `h
 
 - **Code:** taint-aware [Opengrep](https://github.com/opengrep/opengrep) rules for JavaScript/TypeScript,
   Python and Java (servlets, Spring MVC, JAX-RS; JDBC, JdbcTemplate, JPA, Hibernate). Every rule ships
-  with tests and maps to a CWE and an OWASP category. Java follows untrusted data through helper
-  methods and across files (a controller passing input to a repository in another class).
+  with tests and maps to a CWE and an OWASP category. All three languages follow untrusted data across
+  files: a route handler or controller passing input to a data-access function in another module.
 - **Dependencies:** known vulnerabilities via [OSV-Scanner](https://github.com/google/osv-scanner),
   with a reachability check that lowers the severity of vulnerable packages nothing imports.
 - **Secrets:** [Gitleaks](https://github.com/gitleaks/gitleaks). Secret values are redacted from every

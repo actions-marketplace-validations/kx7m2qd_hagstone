@@ -45,11 +45,11 @@ Code and dependency findings in test, example and dev-script code are hidden and
 - it's a build script at a project or package root (`build.js`, `release.mjs`, `gulpfile.js`);
 - or the file is named like `*.test.ts`, `*.spec.js`, `*.stories.tsx`, `setupTests.ts`, `vitest.setup.ts`, `test_*.py`, `*_test.py`, `conftest.py`, `UserServiceTest.java` or `OrderIT.java`.
 
-**Malicious packages and provider-format secrets are always shown**, wherever they are: an AWS, GitHub or Stripe key in a test file is still a leaked key. Generic high-entropy matches (`generic-api-key`) and private keys in test code are hidden with the rest: in test fixtures they are almost always sample data and throwaway TLS keys. `--include-tests` shows everything.
+**Malicious packages and provider-format secrets are always shown**, wherever they are: an AWS, GitHub or Stripe key in a test file is still a leaked key. Generic high-entropy matches (`generic-api-key`), private keys and JWTs in test code are hidden with the rest: in test fixtures they are almost always sample data, throwaway TLS keys and sample tokens. `--include-tests` shows everything.
 
 ### Secret matches that aren't credentials
 
-Gitleaks' generic rule matches any long random-looking value next to a word like "key" or "token". Hagstone leaves out generic matches whose value is a UUID (an identifier), a placeholder (`change-me`, `your-key-here`, or base64 of one), or that sit in documentation (`.md`, `.rst`, `.txt`) or template files (`.env.example`, `*-sample.yml`). JWTs whose `exp` has passed are left out too. A warning line counts what was left out. Stripe test-mode keys (`sk_test_`, `rk_test_`) are reported as low.
+Gitleaks' generic rule matches any long random-looking value next to a word like "key" or "token". Hagstone leaves out generic matches whose value is a UUID (an identifier), a placeholder (`change-me`, `your-key-here`, or base64 of one), or that sit in documentation (`.md`, `.rst`, `.txt`) or template files (`.env.example`, `*-sample.yml`). JWTs whose `exp` has passed, and JWTs in documentation (samples of the format), are left out too. A warning line counts what was left out. Stripe test-mode keys (`sk_test_`, `rk_test_`) are reported as low.
 
 ### IaC hardening
 

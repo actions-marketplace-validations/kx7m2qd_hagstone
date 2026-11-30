@@ -56,6 +56,8 @@ function expiredJwt(secret: string, now: number): boolean {
  */
 export function notASecret(l: GitleaksLeak, path: string, now = Date.now()): string | undefined {
   if (l.RuleID === "jwt" && expiredJwt(l.Secret, now)) return "expired JWT";
+  // A token pasted into documentation is a sample of the format, not a credential someone uses.
+  if (l.RuleID === "jwt" && DOC_FILE.test(path.slice(path.lastIndexOf("/") + 1))) return "documentation";
   if (!LOWER_CONFIDENCE_RULES.has(l.RuleID)) return undefined;
   if (UUID.test(l.Secret)) return "UUID (an identifier, not a credential)";
   if (PLACEHOLDER.test(readable(l.Secret))) return "placeholder value";

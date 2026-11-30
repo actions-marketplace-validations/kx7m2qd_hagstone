@@ -87,7 +87,7 @@ export interface ScanResult {
 }
 
 /** Secret rules whose hits in tests are almost always fixtures: entropy guesses and test TLS keys. */
-const FIXTURE_PRONE_SECRETS = new Set(["generic-api-key", "private-key"]);
+const FIXTURE_PRONE_SECRETS = new Set(["generic-api-key", "private-key", "jwt"]);
 
 /**
  * Test and example code isn't deployed, so its code findings and its lockfiles' vulnerable packages

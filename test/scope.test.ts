@@ -69,7 +69,8 @@ describe("pathScope: setup files, dev environments and build scripts", () => {
 describe("hiddenByScope: secrets", () => {
   const secret = (ruleId: string, scope?: "test" | "example" | "tooling") =>
     ({ category: "secret", engine: "gitleaks", ruleId, ...(scope ? { scope } : {}) }) as unknown as Finding;
-  it("hides generic matches and private keys in test fixtures, never provider-format keys", () => {
+  it("hides generic matches, private keys and JWTs in test fixtures, never provider-format keys", () => {
+    expect(hiddenByScope(secret("jwt", "test"))).toBe(true);
     expect(hiddenByScope(secret("generic-api-key", "test"))).toBe(true);
     expect(hiddenByScope(secret("private-key", "test"))).toBe(true);
     expect(hiddenByScope(secret("aws-access-token", "test"))).toBe(false);

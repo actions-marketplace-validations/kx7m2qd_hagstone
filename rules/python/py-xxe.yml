@@ -51,6 +51,10 @@ rules:
               - pattern: xml.dom.minidom.parse($X, $P, ...)
               - pattern: xml.dom.pulldom.parseString($X, $P, ...)
               - pattern: xml.dom.pulldom.parse($X, $P, ...)
+              - pattern: xml.dom.minidom.parseString($X, ..., parser=$P, ...)
+              - pattern: xml.dom.minidom.parse($X, ..., parser=$P, ...)
+              - pattern: xml.dom.pulldom.parseString($X, ..., parser=$P, ...)
+              - pattern: xml.dom.pulldom.parse($X, ..., parser=$P, ...)
               - pattern: $P.parse($X, ...)
               - pattern: $P.feed($X, ...)
           - focus-metavariable: $X

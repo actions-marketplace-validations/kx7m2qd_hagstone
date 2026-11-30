@@ -180,6 +180,12 @@ describe("gitleaks normalizer", () => {
     expect(notASecret({ ...leak, RuleID: "jwt", Secret: jwt({ sub: "x" }) }, "a.json", now)).toBeUndefined();
   });
 
+  it("leaves out JWTs pasted into documentation, not into code or config", () => {
+    const token = ["eyJhbGciOiJIUzI1NiJ9", Buffer.from('{"sub":"x"}').toString("base64url"), "sig"].join(".");
+    expect(notASecret({ ...leak, RuleID: "jwt", Secret: token }, "docs/JWT_libraries.adoc")).toBe("documentation");
+    expect(notASecret({ ...leak, RuleID: "jwt", Secret: token }, "src/auth.ts")).toBeUndefined();
+  });
+
   it("rates Stripe test-mode keys low", () => {
     const key = ["rk", "test", "51Hx9aBcDeFgHiJkLmNoPqRsTuV"].join("_");
     const [f] = normalizeGitleaks(ROOT, [{ ...leak, RuleID: "stripe-access-token", Secret: key, Match: key }]);

@@ -1,0 +1,31 @@
+rules:
+  - id: py-flask-debug-exposed
+    languages: [python]
+    severity: ERROR
+    message: >-
+      The Flask app runs with the debugger on (`debug=True`) and listens on every network
+      interface (`host="0.0.0.0"`). The Werkzeug debugger's console runs any Python code typed into
+      an error page, so anyone who can reach the port and trigger an error can take over the server
+      (its PIN protection has been bypassed repeatedly). Keep `debug` off outside your own machine:
+      read it from the environment (`debug=os.environ.get("FLASK_DEBUG") == "1"`), bind to
+      `127.0.0.1` for local work, and serve production with gunicorn or uWSGI.
+    metadata:
+      title: Flask debugger exposed to the network
+      cwe: ["CWE-489: Active Debug Code", "CWE-94: Improper Control of Generation of Code ('Code Injection')"]
+      owasp: ["A05:2021 - Security Misconfiguration"]
+      confidence: high
+    pattern-either:
+      - pattern: $APP.run(..., debug=True, ..., host="0.0.0.0", ...)
+      - pattern: $APP.run(..., host="0.0.0.0", ..., debug=True, ...)
+      - pattern: $APP.run("0.0.0.0", ..., debug=True, ...)
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  $APP.debug = True
+                  ...
+              - pattern-inside: |
+                  $APP.config["DEBUG"] = True
+                  ...
+          - pattern-either:
+              - pattern: $APP.run(..., host="0.0.0.0", ...)
+              - pattern: $APP.run("0.0.0.0", ...)

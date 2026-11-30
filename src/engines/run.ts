@@ -61,7 +61,9 @@ export function run(cmd: string, args: string[], opts: RunOptions = {}): Promise
     child.stderr.on("data", (d: Buffer) => err.push(d));
     child.on("error", reject);
     child.on("close", (code, signal) => {
-      if (signal) return reject(new Error(`${cmd} was killed (${signal}); it ran past its time limit`));
+      // The time limit kills with SIGKILL (so does the OS when memory runs out); any other signal is a crash.
+      if (signal === "SIGKILL") return reject(new Error(`${cmd} was killed (SIGKILL): it ran past its time limit or out of memory`));
+      if (signal) return reject(new Error(`${cmd} crashed (${signal})`));
       resolve({
         code: code ?? 1,
         stdout: Buffer.concat(out).toString("utf8"),

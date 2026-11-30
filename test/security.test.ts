@@ -12,7 +12,7 @@ import { hasUnsafeChars, sanitizeForTerminal } from "../src/core/sanitize.js";
 import { download, enginePath, isInstalled, resolveEngine } from "../src/engines/install.js";
 import { loadIgnorePatterns } from "../src/core/ignore.js";
 import { describeError, normalizeOpengrep } from "../src/engines/opengrep.js";
-import { engineEnv } from "../src/engines/run.js";
+import { engineEnv, run } from "../src/engines/run.js";
 import { toText } from "../src/report/text.js";
 import { scan } from "../src/scan.js";
 
@@ -112,6 +112,10 @@ describe("secret handling", () => {
 });
 
 describe("engine processes", () => {
+  it("reports a crash as a crash, not as a time limit", async () => {
+    await expect(run("sh", ["-c", "kill -BUS $$"])).rejects.toThrow("sh crashed (SIGBUS)");
+  });
+
   it("do not inherit credentials or engine config from the environment", () => {
     const env = engineEnv({
       PATH: "/bin",

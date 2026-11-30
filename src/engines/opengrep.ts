@@ -224,7 +224,12 @@ async function runOnce(bin: string, root: string, ignores: string[], configs: st
     // A long target list would overflow the OS argument limit: scan everything instead (same results).
     ...(targets?.length && targets.join(" ").length < 100_000 ? targets : ["."]),
   ];
-  const res = await run(bin, args, { cwd: root });
+  // A crash (SIGBUS/SIGSEGV) has been seen when several multi-core Opengrep runs share a small machine
+  // (shared memory runs out). Retry once on a single core before reporting the engine as failed.
+  const res = await run(bin, args, { cwd: root }).catch((e: Error) => {
+    if (!/ crashed \(SIG/.test(e.message)) throw e;
+    return run(bin, ["scan", "--jobs=1", ...args.slice(1)], { cwd: root });
+  });
   if (res.code !== 0 && !res.stdout.trim().startsWith("{")) {
     throw new Error(`opengrep exited ${res.code}: ${res.stderr.trim().slice(0, 500)}`);
   }

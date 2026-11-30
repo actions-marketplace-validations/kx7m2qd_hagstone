@@ -347,6 +347,21 @@ describe("runPkgrisk", () => {
     expect(nv?.dependency?.version).toBe("2.1.0");
   });
 
+  it("a new package in a scope the project already uses established packages from isn't reported", async () => {
+    const dir = await project({
+      "package.json": pj({ "@astrojs/compiler": "^2", "@astrojs/runtime": "^1", "@newco/thing": "^1" }),
+    });
+    const { fetch } = fakeFetch({
+      [NPM("@astrojs/compiler")]: () => json(npmDoc(daysAgo(900))),
+      [NPM("@astrojs/runtime")]: () => json(npmDoc(daysAgo(19))),
+      // A scope with only young packages is still an unknown publisher.
+      [NPM("@newco/thing")]: () => json(npmDoc(daysAgo(5))),
+    });
+    const out = await runPkgrisk(dir, DEFAULT_IGNORES, opts(fetch));
+    expect(out.findings.map((f) => `${f.ruleId}:${f.dependency?.name}`)).toEqual(["pkg-new-package:@newco/thing"]);
+    expect(out.warnings.some((w) => /1 new package reference not reported/.test(w))).toBe(true);
+  });
+
   it("fingerprints ignore the version, except for pkg-new-version", async () => {
     const mk = async (version: string) => {
       const dir = await project({

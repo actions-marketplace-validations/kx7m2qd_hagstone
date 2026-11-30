@@ -28,6 +28,8 @@ export interface PkgriskOptions {
 
 const HOUR = 3_600_000;
 const NEW_PACKAGE_MS = 30 * 24 * HOUR;
+/** A scope with a package at least this old (or a popular one) is an established publisher. */
+const ESTABLISHED_SCOPE_MS = 180 * 24 * HOUR;
 const NEW_VERSION_MS = 72 * HOUR;
 const CONCURRENCY = 8;
 /** Give up on the registry after this many consecutive failures. */
@@ -154,6 +156,19 @@ export async function assessRefs(allRefs: PkgRef[], initialWarnings: string[], o
       warnings.push(`pkgrisk: private package ${p} also exists on the public registry: dependency-confusion risk, make sure installs cannot fall back to it`);
     }
 
+    // npm scopes (`@astrojs/...`) only accept packages from the scope's owners. When the project
+    // already uses an established package from a scope, a new package in it comes from the same
+    // publisher: it is not the unknown-author risk pkg-new-package is about.
+    const scopeOf = (r: PkgRef) => (r.ecosystem === "npm" && r.name.startsWith("@") ? r.name.slice(0, r.name.indexOf("/")) : undefined);
+    const establishedScopes = new Set<string>();
+    for (const r of refs) {
+      const scope = scopeOf(r);
+      if (!scope || r.private) continue;
+      const c = records.get(key(r.ecosystem, r.name))?.created;
+      if (popular(r) || (c && now - Date.parse(c) >= ESTABLISHED_SCOPE_MS)) establishedScopes.add(scope);
+    }
+    let fromEstablishedScope = 0;
+
     for (const r of refs) {
       if (r.private) continue;
       const rec = records.get(key(r.ecosystem, r.name));
@@ -172,7 +187,10 @@ export async function assessRefs(allRefs: PkgRef[], initialWarnings: string[], o
         continue;
       }
       const created = rec.created ? Date.parse(rec.created) : Number.NaN;
-      if (!Number.isNaN(created) && now - created < NEW_PACKAGE_MS) {
+      const scope = scopeOf(r);
+      const isNew = !Number.isNaN(created) && now - created < NEW_PACKAGE_MS;
+      if (isNew && scope && establishedScopes.has(scope)) fromEstablishedScope++;
+      else if (isNew) {
         mk(
           "pkg-new-package",
           r,
@@ -199,6 +217,10 @@ export async function assessRefs(allRefs: PkgRef[], initialWarnings: string[], o
       }
       if (r.ecosystem === "PyPI" && rec.sdistOnly?.includes(version)) sdist.push({ r, version });
     }
+    if (fromEstablishedScope)
+      warnings.push(
+        `pkgrisk: ${fromEstablishedScope} new package reference${fromEstablishedScope === 1 ? "" : "s"} not reported: published under an npm scope the project already uses established packages from`,
+      );
   }
 
   // ---- typosquats (same result online and offline) ----

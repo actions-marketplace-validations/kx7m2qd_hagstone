@@ -186,7 +186,8 @@ describe.skipIf(!enginesReady)("hostile repo cannot suppress findings", () => {
     // osv-scanner queries osv.dev here (an offline run would need a downloaded database); pkgrisk's
     // registry lookups aren't what this test is about, so it's left out.
     const result = await scan(repo, { autoInstall: false, engines: ["opengrep", "gitleaks", "osv-scanner"] });
-    expect(result.engines.every((e) => e.ok)).toBe(true);
+    // Name the failing engine and its error, so a CI annotation says what broke.
+    expect(result.engines.filter((e) => !e.ok).map((e) => `${e.engine}: ${e.error}`)).toEqual([]);
     const rules = new Set(result.findings.map((f) => f.ruleId));
     expect(rules).toContain("js-command-injection");
     expect(rules).toContain("github-pat");

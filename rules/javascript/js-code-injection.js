@@ -29,3 +29,18 @@ app.get('/safe-timeout', (req, res) => {
   // ok: js-code-injection
   setTimeout(() => res.send('done'), Number(req.query.delay));
 });
+
+const mathjs = require('mathjs');
+app.post('/calc', (req, res) => {
+  // ruleid: js-code-injection
+  res.json({ output: mathjs.eval(req.body.eqn) });
+});
+app.post('/calc/fixed', (req, res) => {
+  // ok: js-code-injection
+  res.json({ output: mathjs.evaluate('2 + 2') });
+});
+app.post('/plugin', (req, res) => {
+  // ruleid: js-code-injection
+  vm.runInNewContext(req.file.buffer.toString(), {});
+  res.sendStatus(204);
+});

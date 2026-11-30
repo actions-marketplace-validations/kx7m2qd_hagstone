@@ -48,4 +48,9 @@ rules:
               - pattern: http.request($URL, ...)
               - pattern: https.get($URL, ...)
               - pattern: https.request($URL, ...)
+              - pattern: needle($METHOD, $URL, ...)
+              - pattern: needle.$M($URL, ...)
+              - pattern: superagent.$M($URL, ...)
+              - pattern: undici.request($URL, ...)
+              - pattern: undici.fetch($URL, ...)
           - focus-metavariable: $URL

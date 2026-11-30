@@ -17,6 +17,13 @@ rules:
       - pattern: '$R.cookie($N, $V, {..., secure: false, ...})'
       - pattern: '$S({..., cookie: {..., secure: false, ...}, ...})'
       - pattern: 'cookieSession({..., secure: false, ...})'
+      # express-session with no cookie options: its cookie is sent without Secure by default.
+      - patterns:
+          - pattern: '$SESSION({..., secret: $S, ...})'
+          - pattern-not: '$SESSION({..., cookie: $C, ...})'
+          - metavariable-regex:
+              metavariable: $SESSION
+              regex: ^(session|expressSession)$
       # Express defaults to insecure. Only flag the default for cookies that look like auth, so a
       # `theme` cookie stays quiet. Options passed as a variable are built elsewhere: stay quiet.
       - patterns:

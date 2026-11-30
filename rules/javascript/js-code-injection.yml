@@ -26,6 +26,9 @@ rules:
               - pattern: $REQ.params
               - pattern: $REQ.headers
               - pattern: $REQ.cookies
+              # Uploaded file data (multer, express-fileupload) is as client-controlled as the body.
+              - pattern: $REQ.files
+              - pattern: $REQ.file
     pattern-sanitizers:
       - pattern: JSON.parse(...)
       - pattern: parseInt(...)
@@ -42,4 +45,12 @@ rules:
               - pattern: vm.runInThisContext($CODE, ...)
               - pattern: vm.runInContext($CODE, ...)
               - pattern: new vm.Script($CODE, ...)
+              # mathjs evaluates expressions with access to its own functions; old versions escaped to JS.
+              - patterns:
+                  - pattern-either:
+                      - pattern: $MATH.eval($CODE, ...)
+                      - pattern: $MATH.evaluate($CODE, ...)
+                  - metavariable-regex:
+                      metavariable: $MATH
+                      regex: ^(math|mathjs)$
           - focus-metavariable: $CODE

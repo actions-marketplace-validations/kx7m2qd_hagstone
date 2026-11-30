@@ -1,0 +1,39 @@
+rules:
+  - id: js-redirect-allowlist-substring
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: >-
+      A URL is checked against an allowlist with a substring test (`url.includes(allowed)`,
+      `url.indexOf(allowed) !== -1`). Any URL that merely contains an allowed entry passes, such as
+      `https://evil.example/?https://trusted.example/`, so the check permits redirects (or requests)
+      to any site. Parse the URL with `new URL(url)` and compare its `origin` (or the full URL) for
+      exact equality with the allowlist entries.
+    metadata:
+      title: URL allowlist checked with a substring match
+      cwe: ["CWE-601: URL Redirection to Untrusted Site ('Open Redirect')", "CWE-20: Improper Input Validation"]
+      owasp: ["A01:2021 - Broken Access Control"]
+      confidence: high
+      severity: medium
+    patterns:
+      - pattern-either:
+          - pattern: $URL.includes($ENTRY)
+          - pattern: $URL.indexOf($ENTRY) !== -1
+          - pattern: $URL.indexOf($ENTRY) != -1
+          - pattern: $URL.indexOf($ENTRY) > -1
+          - pattern: $URL.indexOf($ENTRY) >= 0
+      - pattern-either:
+          - pattern-inside: |
+              for (const $ENTRY of $LIST) { ... }
+          - pattern-inside: |
+              for (let $ENTRY of $LIST) { ... }
+          - pattern-inside: $LIST.some(($ENTRY) => $BODY)
+          - pattern-inside: $LIST.some(function ($ENTRY) { ... })
+          - pattern-inside: $LIST.find(($ENTRY) => $BODY)
+          - pattern-inside: $LIST.filter(($ENTRY) => $BODY)
+      # Both names have to say what they are: a URL tested against an allow/trust list.
+      - metavariable-regex:
+          metavariable: $URL
+          regex: (?i).*(url|uri|redirect|target|next|return|dest|location|href|origin|referr?er|callback)
+      - metavariable-regex:
+          metavariable: $LIST
+          regex: (?i).*(allow|white|trust|safe|permit|valid)

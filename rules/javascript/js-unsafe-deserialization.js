@@ -41,3 +41,9 @@ function loadLocal() {
   // ok: js-unsafe-deserialization
   return serialize.unserialize(fs.readFileSync('./state.bin', 'utf8'));
 }
+
+app.post('/products/import', (req, res) => {
+  // ruleid: js-unsafe-deserialization
+  const products = serialize.unserialize(req.files.products.data.toString('utf8'));
+  res.json(products);
+});

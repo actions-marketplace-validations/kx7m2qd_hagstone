@@ -26,6 +26,9 @@ rules:
               - pattern: $REQ.params
               - pattern: $REQ.headers
               - pattern: $REQ.cookies
+              # Uploaded file data (multer, express-fileupload) is as client-controlled as the body.
+              - pattern: $REQ.files
+              - pattern: $REQ.file
     pattern-sinks:
       - patterns:
           - pattern-either:

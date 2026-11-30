@@ -25,10 +25,20 @@ rules:
           # over readdir results), not from a caller outside the module.
           - pattern-not-inside: $CALL(..., (..., $P, ...) => $BODY, ...)
           - pattern-not-inside: $CALL(..., function (..., $P, ...) { ... }, ...)
+          # Callbacks handed over in an options object (`backend: { loadPath: (lng) => ... }`).
+          - pattern-not-inside: "{..., $KEY: (..., $P, ...) => $BODY, ...}"
           - focus-metavariable: $P
     pattern-sanitizers:
       - pattern: path.basename(...)
       - pattern: basename(...)
+      # The app's own filename sanitizer (`sanitizeFilename(title)`, `serializeFilename(name)`, `slugify(x)`).
+      - patterns:
+          - pattern-either:
+              - pattern: $FN(...)
+              - pattern: $OBJ.$FN(...)
+          - metavariable-regex:
+              metavariable: $FN
+              regex: (?i)^((sanitize|serialize|safe|clean)\w*(file|path|name|segment)\w*|slugify|filenamify|sanitize)$
       # Express request data is js-path-traversal's, which follows it to the file access.
       - pattern-either:
           - pattern: $REQ.query

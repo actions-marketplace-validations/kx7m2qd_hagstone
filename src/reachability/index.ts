@@ -194,6 +194,13 @@ async function withWorkspaces(root: string, dir: string, declared: DeclaredDeps 
   const prod = new Map(declared.prod);
   const dev = new Map(declared.dev);
   const own = new Set<string>();
+  const ambiguous = new Set<string>();
+  const ranges = new Map<string, string>([...declared.dev, ...declared.prod]);
+  const seen = (n: string, r: string) => {
+    const had = ranges.get(n);
+    if (had !== undefined && had !== r) ambiguous.add(n);
+    else ranges.set(n, r);
+  };
   for (const d of dirs) {
     const rel = dir ? `${dir}/${d}/package.json` : `${d}/package.json`;
     if (isIgnored(rel, ignores)) continue;
@@ -207,6 +214,7 @@ async function withWorkspaces(root: string, dir: string, declared: DeclaredDeps 
       // npmDeclared already parsed it.
     }
     const shipped = pathScope(rel) === "prod";
+    for (const [n, r] of [...ws.prod, ...ws.dev]) seen(n, r);
     for (const [n, r] of ws.prod) if (!prod.has(n)) (shipped ? prod : dev).set(n, r);
     for (const [n, r] of ws.dev) if (!prod.has(n) && !dev.has(n)) dev.set(n, r);
   }
@@ -216,7 +224,7 @@ async function withWorkspaces(root: string, dir: string, declared: DeclaredDeps 
   }
   // A package one shipped workspace needs is production, even if another lists it as dev.
   for (const n of prod.keys()) dev.delete(n);
-  return { prod, dev };
+  return { prod, dev, ...(ambiguous.size ? { ambiguous } : {}) };
 }
 
 function lockBins(lock: string | undefined): Map<string, string[]> {
@@ -466,6 +474,8 @@ interface Eco {
   use(name: string): Use | undefined;
   loaders: Record<string, string[]>;
   dynamic?: Where;
+  /** Names whose declared version differs between workspaces (see withWorkspaces). */
+  ambiguous?: Set<string>;
   /** Declared in the manifest: used for messages when there is no graph. */
   declared: { prod: Set<string>; dev: Set<string> } | undefined;
   norm(name: string): string;
@@ -512,6 +522,7 @@ function npmEco(p: Project, file: string): Eco {
     },
     loaders: npmLoaders(),
     dynamic: p.jsDynamic,
+    ...(p.npmDeclared?.ambiguous ? { ambiguous: p.npmDeclared.ambiguous } : {}),
     declared: p.npmDeclared && { prod: new Set(p.npmDeclared.prod.keys()), dev: new Set(p.npmDeclared.dev.keys()) },
     norm: (n) => n,
     noGraph:
@@ -597,7 +608,7 @@ interface Walk {
 }
 
 /** Walk up from the package to the project's own dependencies, stopping at the first one in use. */
-function walkUp(g: DepGraph, start: string[], eco: Eco): Walk {
+function walkUp(g: DepGraph, start: string[], eco: Eco, importResolvesElsewhere = false): Walk {
   const w: Walk = { prodRoots: [], devRoots: [], orphan: false, names: new Set() };
   const prev = new Map<string, string | undefined>(start.map((k) => [k, undefined]));
   const queue = [...start];
@@ -606,7 +617,8 @@ function walkUp(g: DepGraph, start: string[], eco: Eco): Walk {
     const n = g.nodes.get(k);
     if (!n) continue;
     w.names.add(n.name);
-    const u = eco.use(n.name);
+    // An import of this name loads the declared version, not this one: only its parents can use it.
+    const u = importResolvesElsewhere && start.includes(k) ? undefined : eco.use(n.name);
     if (u) {
       const chain: string[] = [];
       for (let c: string | undefined = k; c !== undefined; c = prev.get(c)) chain.push(g.nodes.get(c)?.name ?? c);
@@ -659,8 +671,18 @@ function describeChain(rawName: string, live: { chain: string[]; use: Use }): st
 
 function verdict(p: Project, eco: Eco, g: DepGraph | undefined, rawName: string, version: string | undefined): Reachability {
   const name = eco.norm(rawName);
-  const direct = eco.use(name);
   const at = (u: Use) => ({ path: u.path, line: u.line });
+  // Several versions installed: an import loads the one the project declares (a graph root). Any
+  // other version is only used through the packages that pull it in. Only when the declaration is
+  // unambiguous; otherwise every version counts as imported.
+  const start0 = g ? keysFor(g, name, version) : [];
+  const isRoot = (k: string) => g!.roots.has(k) || g!.devRoots.has(k);
+  const other =
+    g && !eco.ambiguous?.has(name) && start0.length && !start0.some(isRoot)
+      ? keysFor(g, name).filter((k) => !start0.includes(k) && isRoot(k))
+      : [];
+  const resolvesElsewhere = other.length > 0;
+  const direct = resolvesElsewhere ? undefined : eco.use(name);
   if (direct && !direct.dev) return { status: "reachable", reason: `${describeUse(rawName, direct)}.`, evidence: at(direct) };
 
   if (!g) {
@@ -682,7 +704,7 @@ function verdict(p: Project, eco: Eco, g: DepGraph | undefined, rawName: string,
   const start = keysFor(g, name, version);
   if (!start.length) return { status: "unknown", reason: `${rawName} isn't in the lockfile's dependency graph, so Hagstone can't trace what pulls it in.` };
 
-  const w = walkUp(g, start, eco);
+  const w = walkUp(g, start, eco, resolvesElsewhere);
   if (w.live) return { status: "reachable", reason: `${describeChain(rawName, w.live)}.`, evidence: at(w.live.use) };
   const viaBuild = w.buildVia ? `${rawName} is pulled in by ${w.buildVia[w.buildVia.length - 1]} (${w.buildVia.join(" ← ")}), build tooling` : "";
   if (w.buildVia && !w.orphan && !w.prodRoots.length)

@@ -408,6 +408,54 @@ describe("applyReachability: npm", () => {
     expect(devDep.reachability?.installedInProduction).toBeUndefined();
   });
 
+  it("an import loads the declared version; other installed versions are judged by what pulls them in", async () => {
+    const npmLock = JSON.stringify({
+      lockfileVersion: 3,
+      packages: {
+        "": { name: "app", dependencies: { nanoid: "^3.3.9", unused: "1", used: "1" } },
+        "node_modules/nanoid": { version: "3.3.9" },
+        "node_modules/unused": { version: "1.0.0", dependencies: { nanoid: "^4" } },
+        "node_modules/unused/node_modules/nanoid": { version: "4.0.2" },
+        "node_modules/used": { version: "1.0.0", dependencies: { nanoid: "^5" } },
+        "node_modules/used/node_modules/nanoid": { version: "5.0.1" },
+      },
+    });
+    const files = {
+      "package.json": pkg({ nanoid: "^3.3.9", unused: "1", used: "1" }),
+      "package-lock.json": npmLock,
+      "src/id.ts": "import { nanoid } from 'nanoid';\nimport used from 'used';",
+    };
+    const at = (version: string) => ({ ...vuln("nanoid", "npm", "package-lock.json"), dependency: { ...vuln("nanoid", "npm", "x").dependency!, version } });
+    expect((await verdict(files, at("3.3.9"))).reachability?.status).toBe("reachable");
+    expect((await verdict(files, at("4.0.2"))).reachability?.status).toBe("unreachable");
+    const viaUsed = await verdict(files, at("5.0.1"));
+    expect(viaUsed.reachability?.status).toBe("reachable");
+    expect(viaUsed.reachability?.reason).toMatch(/pulled in by used/);
+  });
+
+  it("when workspaces declare different versions, every version an import could load stays reachable", async () => {
+    const yarn = [
+      "# yarn lockfile v1",
+      "",
+      "nanoid@^3.0.0:",
+      '  version "3.3.9"',
+      "",
+      "nanoid@^4.0.0:",
+      '  version "4.0.2"',
+      "",
+    ].join("\n");
+    const files = {
+      "package.json": JSON.stringify({ name: "root", private: true, workspaces: ["packages/*"] }),
+      "packages/a/package.json": pkg({ nanoid: "^3.0.0" }),
+      "packages/b/package.json": pkg({ nanoid: "^4.0.0" }),
+      "packages/b/index.js": "import { nanoid } from 'nanoid'",
+      "yarn.lock": yarn,
+    };
+    const v = (version: string) => ({ ...vuln("nanoid", "npm", "yarn.lock"), dependency: { ...vuln("nanoid", "npm", "x").dependency!, version } });
+    expect((await verdict(files, v("4.0.2"))).reachability?.status).toBe("reachable");
+    expect((await verdict(files, v("3.3.9"))).reachability?.status).toBe("reachable");
+  });
+
   it("a `start` script that runs a dev server is not production use", async () => {
     const files = {
       "package.json": pkg({}, { devDependencies: { vite: "5" }, scripts: { start: "vite" } }),

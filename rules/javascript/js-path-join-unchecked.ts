@@ -109,3 +109,28 @@ export function nested(root: string, rel: string) {
     fs.readFileSync(path.join(root, rel)),
   );
 }
+
+export function exportTree(root: string, title: string) {
+  // ok: js-path-join-unchecked
+  return path.join(root, `${serializeFilename(title)}.md`);
+}
+
+export function exportRaw(root: string, title: string) {
+  // ruleid: js-path-join-unchecked
+  return path.join(root, `${title}.md`);
+}
+
+export const i18nOptions = (localesDir: string) => ({
+  backend: {
+    // ok: js-path-join-unchecked
+    loadPath: (language: string) => path.join(localesDir, language, 'translation.json'),
+  },
+});
+
+export function exportEscaped(root: string, title: string) {
+  // ruleid: js-path-join-unchecked
+  return path.join(root, escapeHtml(title));
+}
+
+declare function serializeFilename(s: string): string;
+declare function escapeHtml(s: string): string;

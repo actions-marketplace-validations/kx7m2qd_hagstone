@@ -27,6 +27,8 @@ export interface DepGraph {
 export interface DeclaredDeps {
   prod: Map<string, string>;
   dev: Map<string, string>;
+  /** Names that workspaces declare with different ranges: which version an import loads depends on the file. */
+  ambiguous?: Set<string>;
 }
 
 const newGraph = (): DepGraph => ({ nodes: new Map(), parents: new Map(), roots: new Set(), devRoots: new Set() });

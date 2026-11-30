@@ -215,7 +215,7 @@ function sourcePattern(s: SourceSummary, types: TypeInfo): string {
 ${callPattern(typeNames(s.cls, types), `$XS${s.id}`, s.method, "...").replace(/^ {4}/gm, "")}`;
 }
 
-function insertAfter(text: string, key: string, extra: string): string {
+export function insertAfter(text: string, key: string, extra: string): string {
   if (!extra) return text;
   const marker = `    ${key}:\n`;
   const i = text.indexOf(marker);
@@ -241,7 +241,8 @@ export interface XfResult {
 }
 
 /** Run Opengrep with these rule files over the project; the caller supplies the runner. */
-export type Runner = (configDir: string) => Promise<XfResult[]>;
+/** Run Opengrep with these rule files over the project, or only over `targets` (project-relative). */
+export type Runner = (configDir: string, targets?: string[]) => Promise<XfResult[]>;
 
 export interface XfileResult {
   /** Copies of the Java rules with summaries injected. */
@@ -317,7 +318,7 @@ export function injectedSink(r: XfResult): number | undefined {
   return undefined;
 }
 
-const locOf = (r: XfResult): Loc => ({ path: r.path, start: r.start, end: r.end, lines: r.extra.lines });
+export const locOf = (r: XfResult): Loc => ({ path: r.path, start: r.start, end: r.end, lines: r.extra.lines });
 
 /** Normalised project-relative path (Opengrep reports `./a/B.java` or `a/B.java`). */
 const relPath = (p: string) => p.replace(/\\/g, "/").replace(/^\.\//, "");
@@ -492,10 +493,13 @@ interface Trace {
  * Move findings that matched an injected sink (a call into a summarised method) to the sink inside
  * that method, where the fix goes. The call site becomes a step in the data flow. Mutates and returns.
  */
-export function relocate<R extends XfResult & { extra: { dataflow_trace?: Trace } }>(results: R[], sinks: SinkSummary[]): R[] {
+export function relocate<R extends XfResult & { extra: { dataflow_trace?: Trace } }, S extends { inner: Loc }>(
+  results: R[],
+  sinks: readonly S[] | ((r: R) => S | undefined),
+): R[] {
   for (const r of results) {
     const id = injectedSink(r);
-    const inner = id === undefined ? undefined : sinks[id]?.inner;
+    const inner = typeof sinks === "function" ? sinks(r)?.inner : id === undefined ? undefined : sinks[id]?.inner;
     if (!inner) continue;
     // A call from test or example code stays there: moving it would make it look like a shipped bug.
     if (pathScope(relPath(r.path)) !== "prod" && pathScope(relPath(inner.path)) === "prod") continue;

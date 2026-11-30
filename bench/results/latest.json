@@ -7,9 +7,9 @@
     "recall": 0.85
   },
   "totals": {
-    "labels": 112,
-    "findings": 111,
-    "tp": 111,
+    "labels": 116,
+    "findings": 115,
+    "tp": 115,
     "fp": 0,
     "fn": 1
   },
@@ -239,7 +239,7 @@
       "recall": 1
     },
     "js-command-injection": {
-      "tp": 2,
+      "tp": 3,
       "fp": 0,
       "fn": 0,
       "precision": 1,
@@ -330,7 +330,7 @@
       "recall": 1
     },
     "js-sql-injection": {
-      "tp": 2,
+      "tp": 3,
       "fp": 0,
       "fn": 0,
       "precision": 1,
@@ -505,7 +505,7 @@
       "recall": 1
     },
     "py-command-injection": {
-      "tp": 2,
+      "tp": 3,
       "fp": 0,
       "fn": 0,
       "precision": 1,
@@ -568,7 +568,7 @@
       "recall": 1
     },
     "py-sql-injection": {
-      "tp": 2,
+      "tp": 3,
       "fp": 0,
       "fn": 0,
       "precision": 1,

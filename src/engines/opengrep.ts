@@ -11,6 +11,7 @@ import {
   type Finding,
   type Severity,
 } from "../core/finding.js";
+import { buildDynXfile, type DynLang } from "./dyn-xfile.js";
 import { buildJavaXfile, relocate, type OgMetavars } from "./java-xfile.js";
 import { toRelative } from "./paths.js";
 import { run } from "./run.js";
@@ -200,9 +201,11 @@ export interface OpengrepOptions {
   taintIntrafile?: boolean;
   /** `config` is the Java rules: add cross-file summaries (`java-xfile.ts`). On by default for Java. */
   javaCrossFile?: boolean;
+  /** `config` is the JavaScript or Python rules: add cross-file summaries (`dyn-xfile.ts`). On by default. */
+  crossFile?: boolean;
 }
 
-async function runOnce(bin: string, root: string, ignores: string[], configs: string[], intrafile: boolean): Promise<OgOutput> {
+async function runOnce(bin: string, root: string, ignores: string[], configs: string[], intrafile: boolean, targets?: string[]): Promise<OgOutput> {
   // `--exclude=<p>` (not two argv items) so a pattern can never be read as a flag.
   const excludes = ignores.map((p) => `--exclude=${p.replace(/\/$/, "")}`);
   const args = [
@@ -218,7 +221,8 @@ async function runOnce(bin: string, root: string, ignores: string[], configs: st
     ...(intrafile ? ["--taint-intrafile"] : []),
     ...excludes,
     "--",
-    ".",
+    // A long target list would overflow the OS argument limit: scan everything instead (same results).
+    ...(targets?.length && targets.join(" ").length < 100_000 ? targets : ["."]),
   ];
   const res = await run(bin, args, { cwd: root });
   if (res.code !== 0 && !res.stdout.trim().startsWith("{")) {
@@ -240,14 +244,57 @@ async function runJava(bin: string, root: string, ignores: string[], javaDir: st
   }
 }
 
+const dynLang = (dir: string): DynLang | undefined =>
+  dir.endsWith(`${sep}javascript`) ? "javascript" : dir.endsWith(`${sep}python`) ? "python" : undefined;
+
+/**
+ * A JavaScript or Python pass with cross-file summaries (`dyn-xfile.ts`). The first summary round runs
+ * in the same Opengrep process as the plain rules (one parse per file, and no second heavy process
+ * competing for memory); later rounds and the injected-sink pass only touch the files that matter.
+ */
+async function runDyn(bin: string, root: string, ignores: string[], dir: string, lang: DynLang, intrafile: boolean): Promise<OgOutput> {
+  let plain: OgOutput | undefined;
+  const xf = await buildDynXfile(root, ignores, dir, lang, async (d, targets) => {
+    if (plain) return (await runOnce(bin, root, ignores, [d], intrafile, targets)).results;
+    const both = await runOnce(bin, root, ignores, [dir, d], intrafile);
+    plain = { results: both.results.filter((r) => !isSummary(r)), errors: both.errors };
+    return both.results.filter(isSummary);
+  });
+  plain ??= await runOnce(bin, root, ignores, [dir], intrafile);
+  if (!xf) return plain;
+  try {
+    const cross = await runOnce(bin, root, ignores, [xf.rulesDir], intrafile, xf.callers);
+    relocate(cross.results, xf.resolve);
+    // The same rule at the same place once: a sink the plain pass flagged, or several callers of one sink.
+    const seen = new Set(plain.results.map(resultKey));
+    const extra = cross.results.filter((r) => !seen.has(resultKey(r)) && seen.add(resultKey(r)));
+    return { results: [...plain.results, ...extra], errors: [...plain.errors, ...cross.errors] };
+  } finally {
+    await rm(xf.rulesDir, { recursive: true, force: true });
+  }
+}
+
+const isSummary = (r: OgResult) => (r.check_id.split(".").pop() ?? "").startsWith("xf-param-");
+const resultKey = (r: OgResult) => `${r.check_id.split(".").pop()}|${r.path.replace(/^\.\//, "")}|${r.start.line}`;
+
 export async function runOpengrep(bin: string, root: string, ignores: string[], opts: OpengrepOptions = {}): Promise<EngineOutput> {
   const passes: (() => Promise<OgOutput>)[] = [];
   if (opts.config) {
     const config = opts.config;
-    passes.push(() => (opts.javaCrossFile ? runJava(bin, root, ignores, config) : runOnce(bin, root, ignores, [config], !!opts.taintIntrafile)));
+    const lang = dynLang(config);
+    passes.push(() =>
+      opts.javaCrossFile
+        ? runJava(bin, root, ignores, config)
+        : opts.crossFile && lang
+          ? runDyn(bin, root, ignores, config, lang, !!opts.taintIntrafile)
+          : runOnce(bin, root, ignores, [config], !!opts.taintIntrafile),
+    );
   } else {
     const { plain, intrafile } = rulePasses();
-    if (plain.length) passes.push(() => runOnce(bin, root, ignores, plain, false));
+    // JavaScript and Python each get their own pass, so each can carry its cross-file summaries.
+    const other = plain.filter((d) => !dynLang(d));
+    if (other.length) passes.push(() => runOnce(bin, root, ignores, other, false));
+    for (const dir of plain.filter((d) => dynLang(d))) passes.push(() => runDyn(bin, root, ignores, dir, dynLang(dir)!, false));
     for (const dir of intrafile) {
       passes.push(() => (dir.endsWith(`${sep}java`) ? runJava(bin, root, ignores, dir) : runOnce(bin, root, ignores, [dir], true)));
     }

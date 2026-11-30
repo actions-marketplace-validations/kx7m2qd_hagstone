@@ -46,3 +46,25 @@ def safe_int():
     # ok: py-sql-injection
     cur.execute(f"SELECT * FROM orders WHERE id = {oid}")
     return str(cur.fetchall())
+
+
+async def aiohttp_students(request):
+    data = await request.post()
+    async with request.app["db"].acquire() as conn:
+        async with conn.cursor() as cur:
+            # ruleid: py-sql-injection
+            await cur.execute("INSERT INTO students (name) VALUES ('%s')" % data["name"])
+
+
+async def aiohttp_student(request):
+    student_id = int(request.match_info["id"])
+    async with request.app["db"].acquire() as conn:
+        async with conn.cursor() as cur:
+            # ok: py-sql-injection
+            await cur.execute("SELECT * FROM students WHERE id = %s" % student_id)
+
+
+class Report:
+    async def build(self, query):
+        # ok: py-sql-injection
+        await self.cur.execute("SELECT %s" % self.query)

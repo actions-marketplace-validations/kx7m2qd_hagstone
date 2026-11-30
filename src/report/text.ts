@@ -37,7 +37,9 @@ export function toText(result: ScanResult, opts: { color: boolean }): string {
     lines.push(`         ${where}  ${c(DIM, safe(`${f.engine}/${f.ruleId}${f.cwe.length ? "  " + f.cwe.join(",") : ""}`))}`);
     if (f.location.snippet) lines.push(`         ${c(DIM, "│")} ${safe(f.location.snippet).split("\n")[0]?.slice(0, 160)}`);
     if (f.dataflow && f.dataflow.length > 1) {
-      const path = f.dataflow.map((s) => `${s.snippet ?? "?"} (L${s.line})`).join(" → ");
+      // A step in another file (a cross-file flow) names its file, so the reader can follow it.
+      const at = (s: { path: string; line: number }) => (s.path === f.location.path ? `L${s.line}` : `${s.path}:${s.line}`);
+      const path = f.dataflow.map((s) => `${(s.snippet ?? "?").trim()} (${at(s)})`).join(" → ");
       lines.push(`         ${c(DIM, "flow:")} ${safe(path).replace(/\n/g, " ").slice(0, 200)}`);
     }
     if (f.reachability) {

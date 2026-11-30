@@ -14,6 +14,8 @@ rules:
       owasp: ["A01:2021 - Broken Access Control"]
       confidence: high
       severity: high
+      # Only role-named inputs are sources: keep generic cross-file sources out.
+      xfile: false
     mode: taint
     pattern-sources:
       - patterns:

@@ -1,6 +1,6 @@
 {
   "name": "hagstone",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Local-first application security scanner: SAST, SCA and secrets with one finding model.",
   "keywords": [
     "security",

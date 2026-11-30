@@ -88,7 +88,9 @@ export async function hookRun(opts: {
     if (failed) {
       return {
         code: 2,
-        output: `hagstone: ${failed.engine} unavailable. Run \`hagstone engines install\`, or bypass once with \`git commit --no-verify\`.\n`,
+        output:
+          `hagstone: ${failed.engine} failed${failed.error ? ` (${failed.error.replace(/\s+/g, " ").slice(0, 300)})` : ""}. ` +
+          `Run \`hagstone engines install\`, or bypass once with \`git commit --no-verify\`.\n`,
       };
     }
 

@@ -248,8 +248,8 @@ describe("hook run (end to end)", () => {
     await writeFile(join(repo, "app.js"), "const a = 1;\n" + secretLine());
     await git(repo, "add", "app.js");
     const res = await hookRun({ ...opts, cwd: repo });
-    expect(res.code).toBe(1);
-    expect(res.output).toContain("Commit blocked by hagstone");
+    // Compared together so a failure shows the hook's output (an engine error says which engine).
+    expect({ code: res.code, output: res.output }).toMatchObject({ code: 1, output: expect.stringContaining("Commit blocked by hagstone") });
     expect(res.output).not.toContain("ZQXWVTRPLMNKJHGF");
   }, 60_000);
 
@@ -261,7 +261,7 @@ describe("hook run (end to end)", () => {
     await writeFile(join(repo, "app.js"), secretLine() + "const a = 2;\n");
     await git(repo, "add", "app.js");
     const res = await hookRun({ ...opts, cwd: repo });
-    expect(res.code).toBe(0);
+    expect({ code: res.code, output: res.output }).toMatchObject({ code: 0 });
     expect(res.output).toContain("existing findings in changed files not shown");
   }, 60_000);
 
@@ -271,6 +271,6 @@ describe("hook run (end to end)", () => {
     await git(repo, "add", "app.js");
     await writeFile(join(repo, "app.js"), "const a = 1;\n" + secretLine());
     const res = await hookRun({ ...opts, cwd: repo });
-    expect(res.code).toBe(0);
+    expect({ code: res.code, output: res.output }).toMatchObject({ code: 0 });
   }, 60_000);
 });

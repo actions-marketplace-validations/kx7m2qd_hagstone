@@ -21,6 +21,10 @@ rules:
               - pattern-inside: function $F(..., $P, ...) { ... }
               - pattern-inside: function (..., $P, ...) { ... }
               - pattern-inside: (..., $P, ...) => $BODY
+          # A callback's parameters come from the code that calls it (`entries.map((e) => path.join(dir, e))`
+          # over readdir results), not from a caller outside the module.
+          - pattern-not-inside: $CALL(..., (..., $P, ...) => $BODY, ...)
+          - pattern-not-inside: $CALL(..., function (..., $P, ...) { ... }, ...)
           - focus-metavariable: $P
     pattern-sanitizers:
       - pattern: path.basename(...)

@@ -2,6 +2,7 @@ import urllib.parse
 from urllib.parse import urlparse
 
 from django.http import HttpResponseRedirect
+from django.urls import reverse
 from django.shortcuts import redirect as dj_redirect
 from django.utils.http import url_has_allowed_host_and_scheme
 from flask import Flask, abort, redirect, request, url_for
@@ -106,3 +107,19 @@ def django_safe(request):
         target = "/"
     # ok: py-open-redirect
     return HttpResponseRedirect(target)
+
+
+def legacy_search(request):
+    search_url = reverse("document-search")
+    q = request.GET.get("q")
+    if q:
+        search_url += "?q=%s" % q
+    # ok: py-open-redirect
+    return dj_redirect(search_url)
+
+
+def exact_match(request):
+    q = request.GET.get("q")
+    exact = Document.objects.filter(title=q).first()
+    # ok: py-open-redirect
+    return dj_redirect(exact)

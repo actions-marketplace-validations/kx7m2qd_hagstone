@@ -22,7 +22,21 @@ rules:
                 ...
           - metavariable-regex:
               metavariable: $LOGIN
-              regex: ^(login_required|permission_required\(.*\))$
+              # `@permission_required("app.view_x")` is an authorization check: only users granted
+              # that permission reach the view, and they may see every record of the model.
+              regex: ^(login_required)$
+          - pattern-not-inside: |
+              @permission_required(...)
+              def $V3(...):
+                ...
+          - pattern-not-inside: |
+              @staff_member_required
+              def $V3(...):
+                ...
+          - pattern-not-inside: |
+              @user_passes_test(...)
+              def $V3(...):
+                ...
           - pattern-either:
               - pattern: $M.objects.get(..., $K=$ID, ...)
               - pattern: $M.objects.filter(..., $K=$ID, ...)

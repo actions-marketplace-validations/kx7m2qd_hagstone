@@ -74,6 +74,8 @@ export function toText(result: ScanResult, opts: { color: boolean }): string {
   );
   if (result.hiddenInTests)
     lines.push(c(DIM, `${result.hiddenInTests} finding${result.hiddenInTests === 1 ? "" : "s"} in test, example or dev-script code not shown (--include-tests to show)`));
+  if (result.hiddenDevDeps)
+    lines.push(c(DIM, `${result.hiddenDevDeps} vulnerable package${result.hiddenDevDeps === 1 ? "" : "s"} used only by tests, build tools or dev dependencies not shown (--include-dev-deps to show)`));
   if (result.hiddenGitignored)
     lines.push(c(DIM, `${result.hiddenGitignored} finding${result.hiddenGitignored === 1 ? "" : "s"} in gitignored, untracked files not shown; they are never committed (--include-gitignored to show)`));
   const b = result.baseline;

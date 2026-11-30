@@ -41,6 +41,27 @@ app.get("/search", (req, res) => {
   if (req.query.sort === "admin") res.json([]);
 });
 
+app.post("/users/:id/role", async (req, res) => {
+  const role = req.body.role;
+  const user = await findUser(req.params.id);
+  authorize(req.user, "update", user);
+  // ok: js-client-controlled-authorization
+  if (user.role === role) return res.sendStatus(409);
+  // ok: js-client-controlled-authorization
+  if (canPromote(user, role)) user.role = role;
+  res.json(user);
+});
+
+function UsersTable() {
+  const params = new URLSearchParams(window.location.search);
+  const role = params.get("role");
+  const groupCount = new Map();
+  // ok: js-client-controlled-authorization
+  if (role) applyFilter(role);
+  // ok: js-client-controlled-authorization
+  if (groupCount.get(group) > 1) return null;
+}
+
 function listUsers() {
   return [];
 }

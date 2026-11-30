@@ -284,6 +284,7 @@ export function createTools(rootArg: string, deps: ToolDeps = {}): Tool[] {
           warnings: parts.flatMap((p) => p.warnings),
           engines: parts.flatMap((p) => p.engines),
           hiddenInTests: parts.reduce((n, p) => n + (p.hiddenInTests ?? 0), 0),
+          hiddenDevDeps: parts.reduce((n, p) => n + (p.hiddenDevDeps ?? 0), 0),
           ...(parts.some((p) => p.baseline)
             ? {
                 baseline: {
@@ -311,6 +312,7 @@ export function createTools(rootArg: string, deps: ToolDeps = {}): Tool[] {
         ...(failed.length ? { engine_errors: failed } : {}),
         ...(result.warnings.length || notes.length ? { warnings: [...notes, ...result.warnings] } : {}),
         ...(result.hiddenInTests ? { hidden_in_tests: result.hiddenInTests } : {}),
+        ...(result.hiddenDevDeps ? { hidden_dev_only_dependencies: result.hiddenDevDeps } : {}),
         // Read-only: counts only. Agents can't change the baseline; a person runs `hagstone suppress`.
         ...(result.baseline?.baselined ? { baselined: result.baseline.baselined } : {}),
         ...(result.baseline?.suppressed ? { suppressed: result.baseline.suppressed } : {}),

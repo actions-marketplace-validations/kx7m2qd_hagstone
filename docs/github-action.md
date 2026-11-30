@@ -38,7 +38,8 @@ scanning** (annotated on changed lines in the PR), and a findings table in the r
 | `fail-on` | `high` | Fail if any finding is at least this severe (`critical`…`info`, or `none`) |
 | `trust-reachability` | `false` | Let `fail-on` use the lowered severity of dependencies nothing uses, or only tests and dev tooling use |
 | `reachable-only` | `false` | Leave unreachable dependency findings out entirely |
-| `include-tests` | `false` | Also report code and dependency findings in test and example code (secrets and malicious packages are always reported) |
+| `include-dev-deps` | `false` | Also report vulnerable dependencies only tests, build tools or dev dependencies use (hidden by default; they don't fail the check while hidden) |
+| `include-tests` | `false` | Also report code and dependency findings in test and example code (malicious packages and provider-format secrets are always reported) |
 | `offline` | `false` | Send no package names anywhere: download OSV's databases for the project's ecosystems at the start of the job, match offline, and skip npm/PyPI lookups |
 | `engines` | all | Comma-separated subset: `opengrep,osv-scanner,gitleaks,pkgrisk,trivy,syft` |
 | `upload-sarif` | `true` | Upload to code scanning. Private repos need GitHub Advanced Security. |

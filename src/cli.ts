@@ -35,16 +35,23 @@ Usage:
                                    (the scan fails if it's missing); the npm/PyPI registry checks
                                    are skipped (typosquat and install-script checks still run).
       --no-reachability            Skip the reachability check. By default, vulnerable dependencies
-                                   that nothing in the project uses, or that only tests and dev
-                                   tooling use, are shown one severity level lower, but still fail
-                                   --fail-on at their original severity.
+                                   that only tests, build tools or dev dependencies use are hidden
+                                   and counted (--include-dev-deps), and ones nothing in the project
+                                   uses are shown one severity level lower, but still fail --fail-on
+                                   at their original severity.
       --trust-reachability         Let --fail-on use the lowered severity of unreachable and dev-only
                                    findings
       --reachable-only             Hide unreachable findings entirely (implies --trust-reachability)
       --include-tests              Also report code and dependency findings in test, example and
                                    dev-script code (test/, __tests__/, e2e/, examples/, scripts/,
-                                   tools/, *.spec.ts, test_*.py, ...). Hidden by default; secrets and
-                                   malicious packages are always shown.
+                                   tools/, *.spec.ts, test_*.py, ...). Hidden by default. Malicious
+                                   packages and provider-format secrets (AWS, GitHub, Stripe...) are
+                                   always shown; generic high-entropy strings and private keys in
+                                   test fixtures are hidden with the rest.
+      --include-dev-deps           Also report vulnerable dependencies that only tests, build tools or
+                                   dev dependencies use (reachability "dev-only"). Hidden and counted
+                                   by default, and they don't fail --fail-on while hidden: they never
+                                   run where the app is deployed.
       --include-gitignored         Also report findings in files git ignores and doesn't track
                                    (.env.local, .next/, local caches). Skipped by default: they are
                                    never committed. Tracked files are always scanned.
@@ -149,6 +156,7 @@ async function cmdScan(args: string[]): Promise<number> {
       "trust-reachability": { type: "boolean", default: false },
       "ignore-file": { type: "string" },
       "include-tests": { type: "boolean", default: false },
+      "include-dev-deps": { type: "boolean", default: false },
       "include-gitignored": { type: "boolean", default: false },
       "include-hardening": { type: "boolean", default: false },
       baseline: { type: "string" },
@@ -180,6 +188,7 @@ async function cmdScan(args: string[]): Promise<number> {
         reachableOnly: values["reachable-only"],
         ignoreFile: values["ignore-file"],
         includeTests: values["include-tests"],
+        includeDevDeps: values["include-dev-deps"],
         includeGitignored: values["include-gitignored"],
         includeHardening: values["include-hardening"],
         baseline: values.baseline,

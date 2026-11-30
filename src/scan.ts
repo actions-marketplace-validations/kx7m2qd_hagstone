@@ -31,6 +31,11 @@ export interface ScanOptions {
   ignoreFile?: string;
   /** Report code and dependency findings in test and example paths too (default: hidden and counted). */
   includeTests?: boolean;
+  /**
+   * Also report vulnerable dependencies that reachability marks dev-only (only tests, build tools or
+   * dev dependencies use them). Hidden and counted by default; they don't gate while hidden.
+   */
+  includeDevDeps?: boolean;
   /** Also report findings in files git ignores and doesn't track (default: skipped and counted). */
   includeGitignored?: boolean;
   /**
@@ -71,6 +76,8 @@ export interface ScanResult {
   engines: EngineStatus[];
   /** Findings left out because they are in test or example code (see `includeTests`). */
   hiddenInTests?: number;
+  /** Vulnerable dependencies left out because only development, build or test tooling uses them (see `includeDevDeps`). */
+  hiddenDevDeps?: number;
   /** Findings left out because git ignores their file and doesn't track it (see `includeGitignored`). */
   hiddenGitignored?: number;
   /** Findings a baseline entry hides, each with `suppression` set. Not in `findings`, not gated. */
@@ -79,15 +86,33 @@ export interface ScanResult {
   baseline?: BaselineSummary;
 }
 
+/** Secret rules whose hits in tests are almost always fixtures: entropy guesses and test TLS keys. */
+const FIXTURE_PRONE_SECRETS = new Set(["generic-api-key", "private-key"]);
+
 /**
  * Test and example code isn't deployed, so its code findings and its lockfiles' vulnerable packages
- * are noise by default. Secrets and malicious packages stay: a leaked key or an installed attack
- * package does harm wherever the file lives.
+ * are noise by default. Malicious packages and provider-format secrets (AWS, GitHub, Stripe, ...)
+ * stay: a leaked key or an installed attack package does harm wherever the file lives. Generic
+ * high-entropy strings and private keys in test fixtures are hidden like other test findings.
  */
 export function hiddenByScope(f: Finding): boolean {
   if (!f.scope) return false;
   if (f.category === "code" || f.category === "iac" || f.category === "license") return true;
+  if (f.category === "secret") return FIXTURE_PRONE_SECRETS.has(f.ruleId);
   return f.category === "dependency" && f.engine === "osv-scanner" && f.ruleId !== "pkg-known-malicious";
+}
+
+/**
+ * Dev-only vulnerable dependencies that aren't installed with the app (only dev dependencies or build
+ * tools pull them in), apart from the rest, unless they are asked for. A production dependency that
+ * only tooling uses still ships, so it stays listed (lowered): naming a package in a config file
+ * must not be a way to hide it.
+ */
+const notShipped = (f: Finding) => f.reachability?.status === "dev-only" && !f.reachability.installedInProduction;
+export function splitDevOnly(findings: Finding[], include: boolean): { shown: Finding[]; hidden: Finding[] } {
+  if (include) return { shown: findings, hidden: [] };
+  const hidden = findings.filter(notShipped);
+  return hidden.length ? { shown: findings.filter((f) => !notShipped(f)), hidden } : { shown: findings, hidden };
 }
 
 export async function scan(target: string, opts: ScanOptions = {}): Promise<ScanResult> {
@@ -175,6 +200,11 @@ export async function scan(target: string, opts: ScanOptions = {}): Promise<Scan
       warnings.push(`reachability analysis failed: ${e instanceof Error ? e.message : String(e)}`);
     }
   }
+  // Dev-only vulnerable packages never run where the app is deployed. Like test code, they are
+  // counted, not listed, and they don't gate; --include-dev-deps brings them back.
+  const split = splitDevOnly(kept, opts.includeDevDeps ?? false);
+  kept = split.shown;
+  const devOnly = split.hidden;
 
   let suppressed: Finding[] | undefined;
   let baseline: BaselineSummary | undefined;
@@ -185,7 +215,7 @@ export async function scan(target: string, opts: ScanOptions = {}): Promise<Scan
     const { file, error } = await loadBaseline(path);
     if (error) warnings.push(`baseline ${shown} not applied (${error}), so every finding is shown`);
     else if (file) {
-      const a = applyBaseline(kept, hiddenScope, file, today());
+      const a = applyBaseline(kept, [...hiddenScope, ...devOnly], file, today());
       kept = a.active;
       suppressed = sortFindings(a.suppressed);
       // Staleness needs every engine to have looked at the whole tree.
@@ -215,6 +245,7 @@ export async function scan(target: string, opts: ScanOptions = {}): Promise<Scan
     warnings,
     engines: statuses,
     hiddenInTests,
+    ...(devOnly.length ? { hiddenDevDeps: devOnly.length } : {}),
     ...(hiddenGitignored ? { hiddenGitignored } : {}),
     ...(suppressed ? { suppressed } : {}),
     ...(baseline ? { baseline } : {}),

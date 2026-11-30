@@ -63,6 +63,7 @@ The complete scan result. Use it for scripts, dashboards and custom gates.
 | `warnings` | string[] | Things you should know: hidden counts, skipped files, unverified binaries, registry errors. |
 | `engines` | object[] | Per engine: `engine`, `ok`, `findings`, `ms`, and `error` when `ok` is `false`. |
 | `hiddenInTests` | number | Findings hidden because they're in test, example or dev-script code. |
+| `hiddenDevDeps` | number? | Vulnerable dependencies hidden because only tests, build tools or dev dependencies use them (`--include-dev-deps` lists them). Absent when none. |
 | `hiddenGitignored` | number? | Findings left out because git ignores their file and doesn't track it. Present when non-zero. |
 | `suppressed` | Finding[] | Present with a baseline: findings it hid, each with `suppression`. |
 | `baseline` | object | Present with a baseline: `file`, `baselined`, `suppressed`, `resurfaced`, and `stale` entries after a complete scan. |
@@ -83,7 +84,7 @@ The complete scan result. Use it for scripts, dashboards and custom gates.
 | `cwe` | string[] | For example `["CWE-89"]`. |
 | `owasp` | string[] | OWASP Top 10 (2021) categories. |
 | `dependency` | object? | `name`, `version`, `ecosystem`, `advisories` (ids), `fixedVersions`. |
-| `reachability` | object? | npm and PyPI vulnerable dependencies: `status` (`reachable`, `dev-only`, `unreachable`, `unknown`), `reason`, optional `evidence` (`path`, `line`) and `originalSeverity` if it was lowered. |
+| `reachability` | object? | npm and PyPI vulnerable dependencies: `status` (`reachable`, `dev-only`, `unreachable`, `unknown`), `reason`, optional `evidence` (`path`, `line`), `originalSeverity` if it was lowered, and `installedInProduction` on `dev-only` packages your production dependencies install too. |
 | `dataflow` | object[]? | Taint findings: each step from source to sink, with `path`, `line` and `snippet`. |
 | `scope` | string? | `test`, `example` or `tooling` (dev scripts) when the file isn't shipped code (only visible with `--include-tests`). |
 | `suppression` | object? | In `suppressed` only: `kind`, `reason`, `date`, `expires`. |

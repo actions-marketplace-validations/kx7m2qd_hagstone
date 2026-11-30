@@ -90,3 +90,22 @@ export function readAfterUnrelatedCheck(dir: string, name: string) {
   // ruleid: js-path-join-unchecked
   return fs.readFileSync(path.join(dir, name));
 }
+
+export function listDir(dir: string) {
+  // ok: js-path-join-unchecked
+  return fs.readdirSync(dir).map((entry) => path.join(dir, entry));
+}
+
+export function copyAll(files: string[], outDir: string) {
+  files.forEach(function (f) {
+    // ok: js-path-join-unchecked
+    fs.copyFileSync(f, path.join(outDir, f));
+  });
+}
+
+export function nested(root: string, rel: string) {
+  return [1].map(() =>
+    // ruleid: js-path-join-unchecked
+    fs.readFileSync(path.join(root, rel)),
+  );
+}

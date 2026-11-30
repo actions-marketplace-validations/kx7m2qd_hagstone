@@ -67,6 +67,26 @@ describe("import extraction", () => {
     expect(jsImports(`function require(x) {}\nobj.import(y)`).dynamicLine).toBeUndefined();
   });
 
+  it("jsImports ignores comments and type-only imports, keeping line numbers", () => {
+    const src = [
+      "/** @type {import('@docusaurus/types').Config} */",
+      "// import x from 'commented';",
+      "import type { A } from 'types-only';",
+      "export type { B } from 'types-too';",
+      'const url = "http://example.com/*not a comment*/";',
+      "const re = /\\/*$/; import real from 'real';",
+      "/* block",
+      "   require('in-block') */ const z = require('after-block');",
+    ].join("\n");
+    const r = jsImports(src);
+    expect(r.imports).toEqual([
+      { name: "real", line: 6 },
+      { name: "after-block", line: 8 },
+    ]);
+    // A plain `import { type A, b }` still loads the module.
+    expect(jsImports("import { type A, b } from 'mixed';").imports.map((i) => i.name)).toEqual(["mixed"]);
+  });
+
   it("pyImports finds import, from-import and literal import_module", () => {
     const r = pyImports(`import os, yaml as y\nfrom requests.adapters import X\nimportlib.import_module("jinja2.x")\n`);
     expect(r.imports.map((i) => i.name)).toEqual(["requests", "os", "yaml", "jinja2"]);
@@ -328,6 +348,72 @@ describe("applyReachability: npm", () => {
     const files = { "package.json": pkg({ express: "^4.0.0", request: "^2.0.0" }), "yarn.lock": yarn, "index.js": "import express from 'express'" };
     expect((await verdict(files, vuln("qs", "npm", "yarn.lock"))).reachability?.status).toBe("reachable");
     expect((await verdict(files, vuln("tough-cookie", "npm", "yarn.lock"))).reachability?.status).toBe("unreachable");
+  });
+
+  it("yarn classic workspaces: each workspace's package.json supplies roots", async () => {
+    const yarn = [
+      "# yarn lockfile v1",
+      "",
+      "express@^4.0.0:",
+      '  version "4.17.1"',
+      "  dependencies:",
+      '    qs "6.7.0"',
+      "",
+      "next@^14.0.0:",
+      '  version "14.1.4"',
+      "",
+      "qs@6.7.0:",
+      '  version "6.7.0"',
+      "",
+    ].join("\n");
+    const files = {
+      "package.json": JSON.stringify({ name: "root", private: true, workspaces: ["packages/*", "examples/*"] }),
+      "packages/api/package.json": pkg({ express: "^4.0.0" }),
+      "packages/api/index.js": "import express from 'express'",
+      "examples/site/package.json": JSON.stringify({ name: "site", scripts: { start: "next start" }, dependencies: { next: "^14.0.0" } }),
+      "yarn.lock": yarn,
+    };
+    expect((await verdict(files, vuln("qs", "npm", "yarn.lock"))).reachability?.status).toBe("reachable");
+    // An example workspace's dependency, started only by the example's own `start` script.
+    expect((await verdict(files, vuln("next", "npm", "yarn.lock"))).reachability?.status).toBe("dev-only");
+  });
+
+  it("stops at build tools: what a bundler or dev server pulls in only runs at build time", async () => {
+    const files = {
+      "package.json": pkg({ "@docusaurus/core": "1", "@docusaurus/theme-common": "1" }, { scripts: { start: "docusaurus start" } }),
+      "package-lock.json": lock(["@docusaurus/core", "@docusaurus/theme-common"], {
+        "@docusaurus/theme-common": ["@docusaurus/core", "clsx"],
+        "@docusaurus/core": ["webpack-dev-server"],
+        "webpack-dev-server": ["http-proxy-middleware"],
+      }),
+      "src/theme/Live.js": "import { useColorMode } from '@docusaurus/theme-common';",
+    };
+    const viaBuild = await verdict(files, vuln("http-proxy-middleware", "npm", "package-lock.json"));
+    expect(viaBuild.reachability?.status).toBe("dev-only");
+    expect(viaBuild.reachability?.reason).toMatch(/build tooling/);
+    // What the imported runtime package pulls in itself is still reachable.
+    expect((await verdict(files, vuln("clsx", "npm", "package-lock.json"))).reachability?.status).toBe("reachable");
+  });
+
+  it("marks dev-only packages the production install includes, so they stay listed", async () => {
+    const files = {
+      "package.json": pkg({ lodash: "1" }, { devDependencies: { jest: "1" } }),
+      "package-lock.json": lock(["lodash"], {}, ["jest"]),
+      "osv-scanner.toml": 'name = "lodash"',
+    };
+    const shipped = await verdict(files, vuln("lodash", "npm", "package-lock.json"));
+    expect(shipped.reachability).toMatchObject({ status: "dev-only", installedInProduction: true });
+    const devDep = await verdict(files, vuln("jest", "npm", "package-lock.json"));
+    expect(devDep.reachability?.status).toBe("dev-only");
+    expect(devDep.reachability?.installedInProduction).toBeUndefined();
+  });
+
+  it("a `start` script that runs a dev server is not production use", async () => {
+    const files = {
+      "package.json": pkg({}, { devDependencies: { vite: "5" }, scripts: { start: "vite" } }),
+      "package-lock.json": lock([], {}, ["vite"]),
+    };
+    expect((await verdict(files, vuln("vite", "npm", "package-lock.json"))).reachability?.status).toBe("dev-only");
   });
 
   it("analyzes the lockfile's own directory in a monorepo", async () => {

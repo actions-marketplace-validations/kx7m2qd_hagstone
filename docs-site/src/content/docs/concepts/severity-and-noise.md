@@ -33,17 +33,23 @@ Each of these is counted in the report, so nothing disappears silently.
 
 ### Unused dependencies are lowered
 
-A vulnerable npm or PyPI package that nothing imports, or only tests and dev tooling import, is shown one severity level lower. The gate still uses the **original** severity, unless you pass `--trust-reachability`. [Reachability](/docs/guides/dependencies/#reachability) explains how it's worked out.
+A vulnerable npm or PyPI package that only tests, build tools or dev dependencies use never runs where your app is deployed: it is hidden and counted, and doesn't fail the gate (`--include-dev-deps` lists it again). One that your production dependencies install but nothing imports is shown one severity level lower; the gate still uses the **original** severity, unless you pass `--trust-reachability`. [Reachability](/docs/guides/dependencies/#reachability) explains how it's worked out.
 
 ### Test, example and dev-script code
 
 Code and dependency findings in test, example and dev-script code are hidden and counted. A path counts as one of these when:
 
 - a folder in it is named like `test`, `tests`, `__tests__`, `spec`, `e2e`, `fixtures`, `mocks`, `testdata`, `examples`, `samples`, `demo` or `playground`;
-- it's in a top-level `scripts/` or `tools/` folder, or one at a monorepo package's root (`packages/web/scripts/`), which hold build and maintenance scripts rather than the app;
-- or the file is named like `*.test.ts`, `*.spec.js`, `*.stories.tsx`, `test_*.py`, `*_test.py`, `conftest.py`, `UserServiceTest.java` or `OrderIT.java`.
+- it's in a top-level `scripts/` or `tools/` folder, one at a monorepo package's root (`packages/web/scripts/`), or one a level down outside a source tree (`server/scripts/`), which hold build and maintenance scripts rather than the app;
+- it's in a developer-environment folder: `.devcontainer`, `.codesandbox`, `.github`, `.vscode`, `.claude` and similar;
+- it's a build script at a project or package root (`build.js`, `release.mjs`, `gulpfile.js`);
+- or the file is named like `*.test.ts`, `*.spec.js`, `*.stories.tsx`, `setupTests.ts`, `vitest.setup.ts`, `test_*.py`, `*_test.py`, `conftest.py`, `UserServiceTest.java` or `OrderIT.java`.
 
-**Secrets and malicious packages are always shown**, wherever they are: a key in a test file is still a leaked key. `--include-tests` shows everything.
+**Malicious packages and provider-format secrets are always shown**, wherever they are: an AWS, GitHub or Stripe key in a test file is still a leaked key. Generic high-entropy matches (`generic-api-key`) and private keys in test code are hidden with the rest: in test fixtures they are almost always sample data and throwaway TLS keys. `--include-tests` shows everything.
+
+### Secret matches that aren't credentials
+
+Gitleaks' generic rule matches any long random-looking value next to a word like "key" or "token". Hagstone leaves out generic matches whose value is a UUID (an identifier), a placeholder (`change-me`, `your-key-here`, or base64 of one), or that sit in documentation (`.md`, `.rst`, `.txt`) or template files (`.env.example`, `*-sample.yml`). JWTs whose `exp` has passed are left out too. A warning line counts what was left out. Stripe test-mode keys (`sk_test_`, `rk_test_`) are reported as low.
 
 ### IaC hardening
 
@@ -64,5 +70,5 @@ Once you've [baselined](/docs/guides/existing-codebase/), only new findings, and
 ## See everything
 
 ```sh
-hagstone scan . --include-tests --include-hardening --no-reachability --no-baseline --fail-on none
+hagstone scan . --include-tests --include-dev-deps --include-hardening --no-reachability --no-baseline --fail-on none
 ```

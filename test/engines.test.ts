@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { normalizeGitleaks, type GitleaksLeak } from "../src/engines/gitleaks.js";
+import { normalizeGitleaks, notASecret, type GitleaksLeak } from "../src/engines/gitleaks.js";
 import { INTRAFILE_RULE_DIRS, normalizeOpengrep, ruleIdOf, rulePasses, type OgOutput } from "../src/engines/opengrep.js";
 import { normalizeOsv, severityFromScore, type OsvOutput } from "../src/engines/osv.js";
 
@@ -156,6 +156,34 @@ describe("gitleaks normalizer", () => {
     const [generic] = normalizeGitleaks(ROOT, [{ ...leak, RuleID: "generic-api-key" }]);
     expect(specific).toMatchObject({ severity: "high", confidence: "high" });
     expect(generic).toMatchObject({ severity: "medium", confidence: "medium" });
+  });
+
+  it("leaves out generic matches that aren't credentials, by value or file type", () => {
+    const g = (Secret: string, file = "src/a.ts"): [GitleaksLeak, string] => [{ ...leak, RuleID: "generic-api-key", Secret }, file];
+    expect(notASecret(...g("ea9b8d66-4d01-1d21-3ce4-b6b48cb575d4"))).toMatch(/UUID/);
+    // base64 of "my-secret-key-which-should-be-changed-in-production"
+    expect(notASecret(...g(Buffer.from("my-secret-key-which-should-be-changed-in-production").toString("base64")))).toMatch(/placeholder/);
+    expect(notASecret(...g("a8F3kQ9zL2mX7vB4nR6tY1wE5uI0oP3s", "docs/config.rst"))).toBe("documentation");
+    expect(notASecret(...g("a8F3kQ9zL2mX7vB4nR6tY1wE5uI0oP3s", ".env.example"))).toMatch(/template/);
+    expect(notASecret(...g("a8F3kQ9zL2mX7vB4nR6tY1wE5uI0oP3s", "config/application-secret-samples.yml"))).toMatch(/template/);
+    // A random-looking value in source stays.
+    expect(notASecret(...g("a8F3kQ9zL2mX7vB4nR6tY1wE5uI0oP3s"))).toBeUndefined();
+    // Provider formats are never dropped for where they are.
+    expect(notASecret(leak, "README.md")).toBeUndefined();
+  });
+
+  it("leaves out expired JWTs only", () => {
+    const jwt = (payload: object) => ["eyJhbGciOiJIUzI1NiJ9", Buffer.from(JSON.stringify(payload)).toString("base64url"), "sig"].join(".");
+    const now = Date.UTC(2026, 10, 30);
+    expect(notASecret({ ...leak, RuleID: "jwt", Secret: jwt({ exp: 1_600_000_000 }) }, "a.json", now)).toBe("expired JWT");
+    expect(notASecret({ ...leak, RuleID: "jwt", Secret: jwt({ exp: 2_000_000_000 }) }, "a.json", now)).toBeUndefined();
+    expect(notASecret({ ...leak, RuleID: "jwt", Secret: jwt({ sub: "x" }) }, "a.json", now)).toBeUndefined();
+  });
+
+  it("rates Stripe test-mode keys low", () => {
+    const key = ["rk", "test", "51Hx9aBcDeFgHiJkLmNoPqRsTuV"].join("_");
+    const [f] = normalizeGitleaks(ROOT, [{ ...leak, RuleID: "stripe-access-token", Secret: key, Match: key }]);
+    expect(f?.severity).toBe("low");
   });
 
   it("fingerprints on the secret, not its line", () => {

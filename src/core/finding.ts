@@ -43,6 +43,11 @@ export interface Reachability {
   reason: string;
   /** Where the import or reference was found (reachable), or what blocked a verdict (unknown). */
   evidence?: { path: string; line: number };
+  /**
+   * dev-only only: the app's production dependencies install it too (only tooling uses it, but it
+   * ships). Such findings stay listed; dev-only findings without it aren't installed with the app.
+   */
+  installedInProduction?: boolean;
   /** Severity before an `unreachable` or `dev-only` verdict lowered it by one level. */
   originalSeverity?: Severity;
 }

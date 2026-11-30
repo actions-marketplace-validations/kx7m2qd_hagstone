@@ -36,6 +36,9 @@ inputs:
   include-tests:
     description: Also report code and dependency findings in test and example code (hidden by default).
     default: "false"
+  include-dev-deps:
+    description: Also report vulnerable dependencies only tests, build tools or dev dependencies use (hidden by default, and they don't fail the check while hidden).
+    default: "false"
   offline:
     description: >-
       Send no package names anywhere. Vulnerabilities are matched against OSV databases downloaded for the
@@ -116,6 +119,7 @@ runs:
         IN_TRUST: ${{ inputs.trust-reachability }}
         IN_REACHABLE_ONLY: ${{ inputs.reachable-only }}
         IN_INCLUDE_TESTS: ${{ inputs.include-tests }}
+        IN_INCLUDE_DEV_DEPS: ${{ inputs.include-dev-deps }}
         IN_OFFLINE: ${{ inputs.offline }}
         IN_ENGINES: ${{ inputs.engines }}
         IN_SARIF: ${{ inputs.sarif-file }}
@@ -194,6 +198,7 @@ runs:
         [ "$IN_TRUST" = "true" ] && args+=(--trust-reachability)
         [ "$IN_REACHABLE_ONLY" = "true" ] && args+=(--reachable-only)
         [ "$IN_INCLUDE_TESTS" = "true" ] && [ -z "$IN_IMAGE" ] && args+=(--include-tests)
+        [ "$IN_INCLUDE_DEV_DEPS" = "true" ] && [ -z "$IN_IMAGE" ] && args+=(--include-dev-deps)
         if [ "$IN_OFFLINE" = "true" ]; then
           args+=(--offline)
           # osv-scanner's offline mode needs its databases; fetch them for this project's ecosystems.

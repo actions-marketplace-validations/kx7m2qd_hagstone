@@ -32,7 +32,7 @@ Your source code, file contents and file paths never leave the machine. To look 
 A scanner that reports everything gets ignored. By default Hagstone:
 
 - **lowers** a vulnerable dependency by one severity level when nothing in your project imports it, or only tests and dev tooling do;
-- **hides** code findings in test and example code (secrets and malicious packages are always shown);
+- **hides** code findings in test and example code (malicious packages and provider-format secrets are always shown);
 - **hides** infrastructure hardening advice that exposes nothing on its own, and tells you how many it set aside;
 - reports **one finding per package to upgrade**, not one per advisory;
 - lets you [baseline](/docs/guides/existing-codebase/) today's findings so you only see new ones.

@@ -22,7 +22,7 @@ rules:
           - pattern: $SRC
           - metavariable-regex:
               metavariable: $SRC
-              regex: (?s).*\$\{(?!\s*(Number|parseInt)\()
+              regex: (?s).*\$\{(?!\s*(Number|parseInt)\(|\s*this\.[\w$]+\s*\})
           - metavariable-regex:
               metavariable: $SRC
               regex: (?is).*\b(select\s|insert\s+into|update\s.+\sset\s|delete\s+from|where\s|order\s+by|(create|alter|drop)\s+table)

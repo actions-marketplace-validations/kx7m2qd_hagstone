@@ -1,4 +1,4 @@
-from django.contrib.auth.decorators import login_required
+from django.contrib.auth.decorators import login_required, permission_required
 from django.shortcuts import get_object_or_404
 from flask_login import current_user, login_required as flask_login_required
 
@@ -47,3 +47,11 @@ def my_note(note_id):
 def public_product(request, pk):
     # ok: py-idor-unscoped-lookup
     return Product.objects.get(pk=pk)
+
+
+@login_required
+@permission_required(["checklists.view_securityrelease"], raise_exception=True)
+def release_checklist(request, pk):
+    # ok: py-idor-unscoped-lookup
+    release = get_object_or_404(SecurityRelease, pk=pk)
+    return render(request, "c.html", {"r": release})

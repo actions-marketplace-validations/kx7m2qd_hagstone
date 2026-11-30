@@ -14,15 +14,24 @@ rules:
       owasp: ["A07:2021 - Identification and Authentication Failures"]
       confidence: high
       severity: high
-    pattern-either:
-      - pattern: $X.anyRequest().permitAll()
-      - patterns:
-          - pattern-either:
-              - pattern: $X.$MATCH(..., "$PATH", ...).permitAll()
-              - pattern: $W.ignoring().$MATCH(..., "$PATH", ...)
-          - metavariable-regex:
-              metavariable: $MATCH
-              regex: ^(requestMatchers|antMatchers|mvcMatchers|regexMatchers)$
-          - metavariable-regex:
-              metavariable: $PATH
-              regex: ^\^?/(api/)?(admin|administration|internal|manage|management|ops|actuator(/(\*\*?|env|heapdump|shutdown|beans|configprops|loggers|threaddump|jolokia|mappings|gateway).*)?$|console|h2-console)
+    patterns:
+      # Only active under a dev profile (JHipster's H2 console): not the deployed configuration.
+      - pattern-not-inside: |
+          if (<... $ENV.acceptsProfiles(...) ...>) { ... }
+      - pattern-not-inside: |
+          if (<... $ENV.matchesProfiles(...) ...>) { ... }
+      - pattern-not-inside: |
+          @Profile("=~/(?i)^(dev|development|local|test)$/")
+          $RET $METHOD(...) { ... }
+      - pattern-either:
+        - pattern: $X.anyRequest().permitAll()
+        - patterns:
+            - pattern-either:
+                - pattern: $X.$MATCH(..., "$PATH", ...).permitAll()
+                - pattern: $W.ignoring().$MATCH(..., "$PATH", ...)
+            - metavariable-regex:
+                metavariable: $MATCH
+                regex: ^(requestMatchers|antMatchers|mvcMatchers|regexMatchers)$
+            - metavariable-regex:
+                metavariable: $PATH
+                regex: ^\^?/(api/)?((admin|administration).*|(internal|manage|ops|console|h2-console)(/.*)?|(actuator|management)(/(\*\*?|env|heapdump|shutdown|beans|configprops|loggers|threaddump|jolokia|mappings|gateway).*)?)$

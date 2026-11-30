@@ -28,8 +28,13 @@ rules:
               regex: (?i)^[\"']?(x-)?(user[-_]?)?(roles?|is[-_]?admin|admin|is[-_]?staff|is[-_]?superuser|superuser|privileges?|permissions?|access[-_]?level|user[-_]?type|account[-_]?type|group)[\"']?$
       - patterns:
           - pattern-either:
-              - pattern: $REQ.get($KEY)
-              - pattern: $REQ.header($KEY)
+              - pattern: $REQ.get("$KEY")
+              - pattern: $REQ.header("$KEY")
+          # Express/Koa request objects only: `params.get("role")` on a browser URLSearchParams, or
+          # `map.get(group)`, is not request data reaching the server.
+          - metavariable-regex:
+              metavariable: $REQ
+              regex: ^(req|request|ctx|ctx\.request|c\.req)$
           - metavariable-regex:
               metavariable: $KEY
               regex: (?i)^[\"']?(x-)?(user[-_]?)?(roles?|is[-_]?admin|admin|is[-_]?staff|is[-_]?superuser|superuser|privileges?|permissions?|access[-_]?level|user[-_]?type|account[-_]?type|group)[\"']?$
@@ -57,4 +62,10 @@ rules:
               - patterns:
                   - pattern-inside: if (!$T) $S
                   - pattern: $T
+          # Only the client value itself used as a yes/no (`if (isAdmin)`), not a call or comparison
+          # it feeds (`if (canPromote(user, role))`, `if (user.role === role)`): those are the app's
+          # own checks, and the comparisons that matter are the literal ones above.
+          - metavariable-regex:
+              metavariable: $T
+              regex: ^[\w$]+(\.[\w$]+|\[["'][\w-]+["']\])*$
           - focus-metavariable: $T

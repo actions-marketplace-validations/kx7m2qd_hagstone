@@ -61,6 +61,7 @@ Code scanning on **private** repositories needs GitHub Advanced Security. Withou
 | `trust-reachability` | `false` | Let `fail-on` use the lowered severity of dependencies nothing uses, or only tests and dev tooling use. |
 | `reachable-only` | `false` | Leave unreachable dependency findings out of the report entirely. |
 | `include-tests` | `false` | Also report code and dependency findings in test and example code. |
+| `include-dev-deps` | `false` | Also report vulnerable dependencies only tests, build tools or dev dependencies use (they don't fail the check while hidden). |
 | `offline` | `false` | Send no package names anywhere: the Action downloads OSV's databases for the project's ecosystems at the start of the job, matches offline, and skips the npm and PyPI lookups. See [Offline](/docs/guides/offline/). |
 | `engines` | all | Comma-separated subset: `opengrep,osv-scanner,gitleaks,pkgrisk,trivy,syft`. |
 | `upload-sarif` | `true` | Upload results to GitHub code scanning. |

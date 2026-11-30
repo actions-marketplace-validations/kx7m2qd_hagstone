@@ -37,6 +37,8 @@ rules:
       - pattern: flask.url_for(...)
       - pattern: django.urls.reverse(...)
       - pattern: int(...)
+      # A model instance from the ORM: redirect() uses its get_absolute_url().
+      - pattern: $M.objects.$F(...)
       # A fixed path or host prefix keeps the target on this site ("/docs/" + page). A bare "/" does
       # not: "/" + "/evil.example" is a protocol-relative URL.
       - patterns:
@@ -46,7 +48,8 @@ rules:
               - pattern: '"$P" % $X'
           - metavariable-regex:
               metavariable: $P
-              regex: ^(/[^/\\]|https?://[^/]+/)
+              # A local path, a fixed host, or a query string / fragment appended to a URL the app built.
+              regex: ^(/[^/\\]|https?://[^/]+/|[?#&])
     pattern-sinks:
       - patterns:
           - pattern-either:

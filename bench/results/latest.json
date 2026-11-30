@@ -7,9 +7,9 @@
     "recall": 0.85
   },
   "totals": {
-    "labels": 113,
-    "findings": 112,
-    "tp": 112,
+    "labels": 112,
+    "findings": 111,
+    "tp": 111,
     "fp": 0,
     "fn": 1
   },
@@ -43,13 +43,6 @@
       "recall": 1
     },
     "AWS-0180": {
-      "tp": 1,
-      "fp": 0,
-      "fn": 0,
-      "precision": 1,
-      "recall": 1
-    },
-    "DS-0002": {
       "tp": 1,
       "fp": 0,
       "fn": 0,
@@ -673,7 +666,7 @@
     "wrongUnreachable": 0
   },
   "warnings": [
-    "trivy: 32 IaC hardening checks hidden (best practice, not an exposure); --include-hardening shows them",
+    "trivy: 33 IaC hardening checks hidden (best practice, not an exposure); --include-hardening shows them",
     "pkgrisk: 1 dependencies run install scripts (not reported individually)"
   ]
 }

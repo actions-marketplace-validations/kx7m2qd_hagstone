@@ -41,6 +41,7 @@ Scans a directory (default `.`) for code, dependency, secret, supply-chain, IaC 
 | `--no-reachability` | | Skip the reachability check for npm and PyPI dependencies. |
 | `--trust-reachability` | | Let `--fail-on` use the lowered severity of unreachable and dev-only dependencies. |
 | `--reachable-only` | | Hide unreachable dependency findings. Implies `--trust-reachability`. |
+| `--include-dev-deps` | | Also report vulnerable dependencies only tests, build tools or dev dependencies use (reachability `dev-only`, not installed with the app). Hidden and counted by default; they don't fail `--fail-on` while hidden. |
 | `--include-tests` | | Also report code and dependency findings in test, example and dev-script code (`scripts/`, `tools/`). |
 | `--include-gitignored` | | Also report findings in files git ignores and doesn't track (`.env.local`, build output). |
 | `--include-hardening` | | Also report IaC hardening checks. |

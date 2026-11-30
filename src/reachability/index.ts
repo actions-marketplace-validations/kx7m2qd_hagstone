@@ -17,7 +17,7 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { SEVERITY_ORDER, type Finding, type Reachability } from "../core/finding.js";
 import { isIgnored } from "../core/ignore.js";
-import { isDevContext } from "../core/scope.js";
+import { isDevContext, pathScope } from "../core/scope.js";
 import { normalizePypi, parseRequirements } from "../engines/pkgrisk/manifests.js";
 import {
   keysFor,
@@ -33,7 +33,7 @@ import {
   type DepGraph,
 } from "./graph.js";
 import { npmLoaders, pypiLoaders } from "./implicit.js";
-import { findToken, jsImports, npmPackageOf, pyImports, type FileImports } from "./imports.js";
+import { findToken, jsImports, npmPackageOf, pyImports, stripJsComments, type FileImports } from "./imports.js";
 import { pythonAstImports } from "./pyast.js";
 import { exactModules, moduleCandidates } from "./pypi-modules.js";
 
@@ -72,6 +72,17 @@ const PACKAGE_MANAGERS = new Set(["npm", "npx", "yarn", "pnpm", "corepack"]);
  */
 const toolingTokens = (tokens: string[], declared: boolean) =>
   declared ? tokens : tokens.filter((t) => t.replace(/^-m /, "").length >= 3 && !PACKAGE_MANAGERS.has(t));
+/**
+ * Packages that only run while building, serving in development or testing: bundlers, dev servers,
+ * compilers, test runners, static-site generator cores. Whatever they pull in runs on the
+ * developer's machine or in CI, not in the deployed app, so the walk up the dependency graph stops
+ * at them. Deliberately short: a runtime package listed here would hide real risk. `next`, `nuxt`,
+ * `ts-node` and `tsx` are left out because they also run deployed apps.
+ */
+const BUILD_TOOL =
+  /^(?:webpack(?:-dev-server|-dev-middleware|-cli)?|vite|rollup|esbuild|parcel|@parcel\/core|@babel\/core|babel-loader|terser|terser-webpack-plugin|sass|less|postcss-loader|nodemon|react-scripts|vitest|jest|mocha|eslint|prettier|@docusaurus\/(?:core|bundler|mdx-loader|utils(?:-[\w-]+)?|types|module-type-aliases|logger|plugin-[\w-]+|preset-[\w-]+)|@svgr\/webpack|@babel\/preset-[\w-]+|(?:file|url|css|style|sass|less|babel|postcss|ts)-loader|mini-css-extract-plugin|html-webpack-plugin|@angular-devkit\/build-angular|@vue\/cli-service|@storybook\/[\w-]+|turbo|nx|lerna|@vitejs\/[\w-]+|@rollup\/[\w-]+|@swc\/core)$/;
+/** Commands that start a dev server or a watcher: in a `start` script they don't mean "the deployed app". */
+const DEV_SERVER_BIN = /^(?:webpack|webpack-dev-server|vite|parcel|nodemon|react-scripts|docusaurus|vue-cli-service)$/;
 const MAX_FILE_BYTES = 1_000_000;
 const MAX_FILES = 20_000;
 const MAX_ANCESTORS = 5_000;
@@ -148,6 +159,64 @@ function npmDeclared(text: string | undefined): DeclaredDeps | undefined {
   } catch {
     return undefined;
   }
+}
+
+/**
+ * Yarn classic and pnpm keep one lockfile for a whole workspace but don't record which workspace
+ * asked for what, so each workspace's package.json is read too. Example and test workspaces'
+ * dependencies count as dev dependencies; workspace packages themselves are skipped (they are
+ * the project's own code, not installed packages).
+ */
+async function withWorkspaces(root: string, dir: string, declared: DeclaredDeps | undefined, pkgJson: string | undefined, ignores: string[]): Promise<DeclaredDeps | undefined> {
+  let patterns: string[] = [];
+  try {
+    const ws = (JSON.parse(pkgJson ?? "{}") as { workspaces?: string[] | { packages?: string[] } }).workspaces;
+    patterns = (Array.isArray(ws) ? ws : (ws?.packages ?? [])).filter((x): x is string => typeof x === "string");
+  } catch {
+    return declared;
+  }
+  if (!declared || !patterns.length) return declared;
+  const dirs: string[] = [];
+  for (const pat of patterns) {
+    const clean = pat.replace(/^\.\//, "").replace(/\/$/, "");
+    if (clean.startsWith("!") || clean.includes("**")) continue;
+    if (!clean.endsWith("/*")) {
+      dirs.push(clean);
+      continue;
+    }
+    const base = clean.slice(0, -2);
+    try {
+      for (const e of await readdir(join(root, dir, base), { withFileTypes: true })) if (e.isDirectory()) dirs.push(`${base}/${e.name}`);
+    } catch {
+      // A missing workspace folder adds nothing.
+    }
+  }
+  const prod = new Map(declared.prod);
+  const dev = new Map(declared.dev);
+  const own = new Set<string>();
+  for (const d of dirs) {
+    const rel = dir ? `${dir}/${d}/package.json` : `${d}/package.json`;
+    if (isIgnored(rel, ignores)) continue;
+    const text = await readSmall(root, rel);
+    const ws = npmDeclared(text);
+    if (!ws) continue;
+    try {
+      const name = (JSON.parse(text!) as { name?: unknown }).name;
+      if (typeof name === "string") own.add(name);
+    } catch {
+      // npmDeclared already parsed it.
+    }
+    const shipped = pathScope(rel) === "prod";
+    for (const [n, r] of ws.prod) if (!prod.has(n)) (shipped ? prod : dev).set(n, r);
+    for (const [n, r] of ws.dev) if (!prod.has(n) && !dev.has(n)) dev.set(n, r);
+  }
+  for (const n of own) {
+    prod.delete(n);
+    dev.delete(n);
+  }
+  // A package one shipped workspace needs is production, even if another lists it as dev.
+  for (const n of prod.keys()) dev.delete(n);
+  return { prod, dev };
 }
 
 function lockBins(lock: string | undefined): Map<string, string[]> {
@@ -310,9 +379,10 @@ async function analyze(root: string, dir: string, ignores: string[]): Promise<Pr
       const r = jsImports(text);
       for (const h of r.imports) note(p.js, h.name, { path, line: h.line });
       if (r.dynamicLine !== undefined && !p.jsDynamic) p.jsDynamic = { path, line: r.dynamicLine };
-      for (const m of text.matchAll(JS_STRING)) {
+      const code = stripJsComments(text);
+      for (const m of code.matchAll(JS_STRING)) {
         const name = npmPackageOf(m[2] as string);
-        if (name) note(p.jsStrings, name, { path, line: lineAt(text, m.index) });
+        if (name) note(p.jsStrings, name, { path, line: lineAt(code, m.index) });
       }
       // Config files (vite.config.ts, .eslintrc.cjs) also name plugins as strings.
       if (TOOLING.test(base)) p.tooling.push({ path, text: scrubTooling(path, text) });
@@ -337,7 +407,8 @@ async function analyze(root: string, dir: string, ignores: string[]): Promise<Pr
       let text = await readSmallSource(root, path);
       if (text === undefined) continue;
       if (base === "package.json") {
-        const runtime = packageJsonRuntime(text);
+        // `start` runs the deployed app, unless the package.json belongs to an example or test fixture.
+        const runtime = pathScope(path) === "prod" ? packageJsonRuntime(text) : "";
         if (runtime) p.tooling.push({ path, text: runtime, runtime: true });
         text = packageJsonTooling(text);
       }
@@ -345,7 +416,7 @@ async function analyze(root: string, dir: string, ignores: string[]): Promise<Pr
       p.tooling.push({ path, text: scrubTooling(path, text) });
     }
   }
-  p.npmDeclared = npmDeclared(p.manifests.get("package.json"));
+  p.npmDeclared = await withWorkspaces(root, dir, npmDeclared(p.manifests.get("package.json")), p.manifests.get("package.json"), ignores);
   p.bins = lockBins(p.manifests.get("package-lock.json"));
   for (const [k, v] of bunBins(p.manifests.get("bun.lock"))) p.bins.set(k, [...(p.bins.get(k) ?? []), ...v]);
   return p;
@@ -408,7 +479,7 @@ function referenced(p: Project, tokens: string[]): Use | undefined {
     for (const tok of tokens) {
       const line = findToken(t.text, tok);
       if (line === undefined) continue;
-      const dev = !t.runtime && isDevContext(t.path, true);
+      const dev = t.runtime ? DEV_SERVER_BIN.test(tok) : isDevContext(t.path, true);
       const hit: Use = { path: t.path, line: t.path.endsWith("package.json") ? 1 : line, how: "referenced", dev };
       if (!dev) return hit;
       devHit ??= hit;
@@ -427,7 +498,9 @@ function npmEco(p: Project, file: string): Eco {
       // A quoted string in app code only means "loads this package" for packages the project declares
       // (`client: 'pg'`). Otherwise every short word in quotes would match some package (`"d"`, `"ms"`).
       const declared = !p.npmDeclared || p.npmDeclared.prod.has(name) || p.npmDeclared.dev.has(name);
-      const str = declared ? p.jsStrings.get(name) : undefined;
+      // Only production dependencies: a dev dependency isn't installed where shipped code runs, and
+      // short names (`next`, `glob`) are also ordinary words in strings.
+      const str = !p.npmDeclared || p.npmDeclared.prod.has(name) ? p.jsStrings.get(name) : undefined;
       const found = [imp && mkUse(imp, "imported"), str && mkUse(str, "named")].filter((x): x is Use => !!x);
       if (!found.some((x) => !x.dev)) {
         const ref = referenced(p, toolingTokens([name, ...(p.bins.get(name) ?? [])], declared));
@@ -515,6 +588,8 @@ interface Walk {
   live?: { chain: string[]; use: Use };
   /** Failing that, the nearest one only tests, examples or dev tooling use. */
   devLive?: { chain: string[]; use: Use };
+  /** A build tool on the path (BUILD_TOOL): the walk stops there, since what it pulls in only runs at build time. */
+  buildVia?: string[];
   prodRoots: string[];
   devRoots: string[];
   orphan: boolean;
@@ -541,6 +616,14 @@ function walkUp(g: DepGraph, start: string[], eco: Eco): Walk {
       }
       // Keep walking: something shipped code uses may pull this package in further up.
       w.devLive ??= { chain: chain.reverse(), use: u };
+    }
+    if (!start.includes(k) && BUILD_TOOL.test(n.name)) {
+      if (!w.buildVia) {
+        w.buildVia = [];
+        for (let c: string | undefined = k; c !== undefined; c = prev.get(c)) w.buildVia.push(g.nodes.get(c)?.name ?? c);
+        w.buildVia.reverse();
+      }
+      continue;
     }
     if (g.roots.has(k)) w.prodRoots.push(n.name);
     if (g.devRoots.has(k)) w.devRoots.push(n.name);
@@ -601,6 +684,9 @@ function verdict(p: Project, eco: Eco, g: DepGraph | undefined, rawName: string,
 
   const w = walkUp(g, start, eco);
   if (w.live) return { status: "reachable", reason: `${describeChain(rawName, w.live)}.`, evidence: at(w.live.use) };
+  const viaBuild = w.buildVia ? `${rawName} is pulled in by ${w.buildVia[w.buildVia.length - 1]} (${w.buildVia.join(" ← ")}), build tooling` : "";
+  if (w.buildVia && !w.orphan && !w.prodRoots.length)
+    return { status: "dev-only", reason: `${viaBuild}, and nothing shipped uses it another way, ${DEV_NOTE}.` };
   if (w.orphan || (!w.prodRoots.length && !w.devRoots.length))
     return { status: "unknown", reason: `Hagstone couldn't trace every package that pulls in ${rawName} back to the project's own dependencies.` };
   const devUse = w.devLive ? `; the only use found is in tests or dev tooling: ${describeChain(rawName, w.devLive)}` : "";
@@ -620,10 +706,11 @@ function verdict(p: Project, eco: Eco, g: DepGraph | undefined, rawName: string,
   if (eco.dynamic) return { status: "unknown", reason: `No import of ${rawName} found, but the project loads modules dynamically.`, evidence: eco.dynamic };
   if (!p.complete) return { status: "unknown", reason: `No import of ${rawName} found, but the project was too large to read completely.` };
   const roots = w.prodRoots.filter((r) => r !== name);
-  if (w.devLive || w.devRoots.length)
+  if (w.devLive || w.devRoots.length || w.buildVia)
     return {
       status: "dev-only",
-      reason: `Shipped code doesn't import ${rawName}${roots.length ? ` or the packages that pull it in (${list(roots)})` : ""}${devUse || `; dev dependencies ${list(w.devRoots)} also pull it in`}, ${DEV_NOTE}.`,
+      installedInProduction: true,
+      reason: `Shipped code doesn't import ${rawName}${roots.length ? ` or the packages that pull it in (${list(roots)})` : ""}${devUse || (w.devRoots.length ? `; dev dependencies ${list(w.devRoots)} also pull it in` : `; ${viaBuild}`)}, ${DEV_NOTE}.`,
       ...(w.devLive ? { evidence: at(w.devLive.use) } : {}),
     };
   return {

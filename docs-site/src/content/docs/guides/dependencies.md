@@ -25,17 +25,18 @@ For **npm and PyPI**, Hagstone checks whether your code actually imports each vu
 | Status | Meaning | Effect |
 |---|---|---|
 | `reachable` | Your code imports it, or imports a package that pulls it in, or names it in tooling (scripts, Dockerfile, CI). The finding names the file and line. | None. |
-| `dev-only` | Only dev dependencies pull it in, or only tests and dev tooling use it. It isn't part of what you ship. | Shown one severity level lower. |
+| `dev-only` | Only dev dependencies pull it in, only tests and dev tooling use it, or it is only pulled in through build tooling (a bundler, dev server or static-site generator core such as webpack, Vite or `@docusaurus/core`). It isn't part of what you ship. | **Hidden and counted** (`--include-dev-deps` shows them), and doesn't fail `--fail-on` while hidden. Exception: if your production dependencies install it too (it ships, only tooling uses it), it stays listed, one severity level lower. |
 | `unreachable` | The lockfile's dependency graph shows nothing that pulls it in is used. | Shown one severity level lower. |
 | `unknown` | Hagstone can't tell: no readable dependency graph, dynamic imports, a library that loads packages by name, or a project too large to read completely. | None. |
 
-Hagstone reads your files to decide, and never runs them. Every rule leans towards `reachable` or `unknown`, because a wrong `unreachable` would hide real risk. The message always gives the reason, for example *"flask is imported at app.py:8."*
+Hagstone reads your files to decide, and never runs them. Comments and TypeScript type-only imports (`import type`, `/** @type {import('x')} */`) don't count as use: they load nothing. In a Yarn or npm workspace, each workspace's `package.json` says what it depends on; an example workspace's dependencies count as dev dependencies. Every rule leans towards `reachable` or `unknown`, because a wrong `unreachable` would hide real risk. The message always gives the reason, for example *"flask is imported at app.py:8."*
 
 **Lowering is for display only by default.** `--fail-on` still uses the original severity, so a critical vulnerability fails the build even if nothing imports it. Two flags change that:
 
 ```sh
 hagstone scan . --trust-reachability   # --fail-on uses the lowered severity
 hagstone scan . --reachable-only       # also hide unreachable findings entirely
+hagstone scan . --include-dev-deps     # also list packages only tests and build tools use
 hagstone scan . --no-reachability      # skip the check
 ```
 

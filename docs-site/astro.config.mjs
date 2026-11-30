@@ -20,15 +20,10 @@ export default defineConfig({
 			lastUpdated: true,
 			customCss: ['./src/styles/theme.css'],
 			head: [
-				{ tag: 'link', attrs: { rel: 'preconnect', href: 'https://fonts.googleapis.com' } },
-				{ tag: 'link', attrs: { rel: 'preconnect', href: 'https://fonts.gstatic.com', crossorigin: '' } },
-				{
-					tag: 'link',
-					attrs: {
-						rel: 'stylesheet',
-						href: 'https://fonts.googleapis.com/css2?family=Geist:wght@300..700&family=Geist+Mono:wght@400;500&family=Instrument+Serif:ital@0;1&display=swap',
-					},
-				},
+				// Self-hosted with the marketing site (site/fonts, served at /fonts): no third-party requests.
+				// `astro dev` alone doesn't serve /fonts and falls back to system fonts; preview the combined
+				// build (scripts/build-web.mjs) to see them.
+				{ tag: 'link', attrs: { rel: 'stylesheet', href: '/fonts/fonts.css' } },
 			],
 			sidebar: [
 				{

@@ -4,6 +4,8 @@ import { defineConfig } from 'astro/config';
 
 // Served under /docs next to the marketing site (../site). Links inside the content use /docs/... paths.
 export default defineConfig({
+	// Public address; a custom domain replaces it here. Used for the sitemap and canonical links.
+	site: 'https://hagstone.vercel.app',
 	base: '/docs',
 	trailingSlash: 'always',
 	integrations: [

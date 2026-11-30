@@ -1,5 +1,5 @@
 name: Hagstone security scan
-description: Local-first security scan for code, dependencies, secrets, IaC, licenses and container images. PR comments, code scanning, and no code leaves the runner.
+description: Local-first security scan: code, dependencies, secrets, IaC and containers. Your code never leaves the runner.
 author: kx7m2qd
 branding:
   icon: shield

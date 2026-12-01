@@ -135,7 +135,8 @@ describe("secret handling", () => {
 });
 
 describe("engine processes", () => {
-  it("reports a crash as a crash, not as a time limit", async () => {
+  // POSIX signals: Windows has no SIGBUS and no `sh` to send it.
+  it.skipIf(process.platform === "win32")("reports a crash as a crash, not as a time limit", async () => {
     await expect(run("sh", ["-c", "kill -BUS $$"])).rejects.toThrow("sh crashed (SIGBUS)");
   });
 

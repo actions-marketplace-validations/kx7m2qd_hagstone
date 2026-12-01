@@ -147,7 +147,8 @@ describe("hookScript", () => {
     expect(s).toContain(`exec '/usr/bin/node' '/x/dist/cli.js' hook run "$@"`);
   });
 
-  it("survives spaces and single quotes in paths when run by sh", async () => {
+  // Runs the hook as a POSIX shell script; on Windows, Git runs hooks through its own sh.
+  it.skipIf(process.platform === "win32")("survives spaces and single quotes in paths when run by sh", async () => {
     const dir = await mkdtemp(join(tmpdir(), "hagstone-q-"));
     dirs.push(dir);
     const weird = join(dir, "it's a dir");
@@ -176,7 +177,8 @@ describe("install / uninstall", () => {
     expect((await install({ cwd: repo })).code).toBe(0);
     const first = await readFile(hookPath(repo), "utf8");
     expect(first).toContain(HOOK_MARKER);
-    expect((await stat(hookPath(repo))).mode & 0o111).not.toBe(0);
+    // Windows has no executable bit; Git for Windows runs the hook regardless.
+    if (process.platform !== "win32") expect((await stat(hookPath(repo))).mode & 0o111).not.toBe(0);
     expect((await install({ cwd: repo })).code).toBe(0);
     expect(await readFile(hookPath(repo), "utf8")).toBe(first);
   });

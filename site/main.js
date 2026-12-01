@@ -294,13 +294,13 @@
     return tl.scrollTrigger;
   }
 
-  /* ---------- statement: words light up with scroll ---------- */
+  /* ---------- statement: the offline scan prints line by line ---------- */
   function buildStatement() {
-    const el = $('[data-words]');
-    const split = SplitText.create(el, { type: 'words', wordsClass: 'w' });
-    gsap.to(split.words, {
-      opacity: 1, ease: 'none', stagger: 0.1,
-      scrollTrigger: { trigger: el, start: 'top 78%', end: 'bottom 45%', scrub: 0.6 },
+    const lines = $$('[data-term] .tl');
+    if (!lines.length) return;
+    gsap.from(lines, {
+      opacity: 0, x: -12, duration: 0.5, ease: 'power2.out', stagger: 0.28,
+      scrollTrigger: { trigger: '[data-term]', start: 'top 75%' },
     });
   }
 

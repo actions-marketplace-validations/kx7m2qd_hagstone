@@ -155,7 +155,7 @@
 
     <div class="hero-copy">
       <p class="kicker"><i></i>Local-first application security</p>
-      <h1 class="hero-title"><span class="line">See your code</span><span class="line"><em>as it really is.</em></span></h1>
+      <h1 class="hero-title"><span class="line">Find the bugs</span><span class="line"><em>that are reall<span class="kern-y">y</span> there.</em></span></h1>
       <div class="hero-foot">
         <p class="lead">One command checks your code, dependencies, secrets, supply chain, infrastructure and containers, on your own machine. Your source code never leaves it.</p>
         <div class="hero-cta">
@@ -169,7 +169,20 @@
 
 <!-- ============ STATEMENT ============ -->
 <section class="statement">
-  <p class="statement-text" data-words>Your source code never leaves your machine. <em>Not to us. Not to anyone.</em> Scans run where your code already lives: your laptop, your CI runner, your air-gapped network. Only findings come out.</p>
+  <div class="statement-in">
+    <p class="kicker"><i></i>Tested with the network switched off</p>
+    <h2 class="statement-head" data-split><em>0 bytes</em> left the machine.</h2>
+    <p class="statement-sub">We blocked all network access at the operating system and scanned a public Node.js API. All six engines ran and found 21 issues. Nothing was sent anywhere. It couldn&rsquo;t be.</p>
+    <div class="term" data-term role="img" aria-label="Offline scan: network blocked by macOS, 6 of 6 engines ran, 21 findings, 11 seconds, 0 bytes of source code sent">
+      <div class="term-bar"><i></i><i></i><i></i><span>offline scan &middot; network denied by macOS</span></div>
+      <pre><span class="tl"><span class="p">$</span> hagstone scan ./realworld-api --offline</span>
+<span class="tl"><span class="k">network</span><span class="d"></span><span class="v">blocked by the OS</span></span>
+<span class="tl"><span class="k">engines</span><span class="d"></span><span class="v">6 / 6 ran</span></span>
+<span class="tl"><span class="k">findings</span><span class="d"></span><span class="v">21 <small>(2 critical, 13 high)</small></span></span>
+<span class="tl"><span class="k">time</span><span class="d"></span><span class="v">11s</span></span>
+<span class="tl hit"><span class="k">source code sent</span><span class="d"></span><span class="v">0 bytes</span></span></pre>
+    </div>
+  </div>
 </section>
 
 <!-- ============ NOISE ============ -->

@@ -657,3 +657,43 @@ em { font-family: var(--serif); font-style: italic; font-weight: 400; letter-spa
 .rm .noise-pin { padding-block: 12vh; }
 .rm .checks-track { flex-wrap: wrap; }
 .rm .statement-text .w { opacity: 1; }
+
+/* ============ v2: one typeface, emphasis = a flagged line ============ */
+h1 em, h2 em, h3 em {
+  font-family: inherit; font-style: normal; font-weight: inherit; letter-spacing: inherit;
+  --mark: rgba(255, 91, 46, .32);
+  background: linear-gradient(var(--mark), var(--mark)) no-repeat 0 calc(100% - .3em) / 100% .3em;
+}
+:root[data-theme="light"] :is(h1, h2, h3) em { --mark: rgba(217, 70, 27, .22); }
+
+.hero-title em { letter-spacing: inherit; }
+.counter .num, .real-head b, .idx, .stat b { font-family: var(--mono); font-weight: 400; letter-spacing: -.04em; }
+
+/* ---------- statement: proof, not a manifesto ---------- */
+.statement { padding: 14vh var(--pad) 20vh; }
+.statement-in { max-width: 1240px; margin: 0 auto; display: grid; grid-template-columns: 1fr 1fr; gap: 24px 72px; align-items: end; }
+.statement-in .kicker { grid-column: 1 / -1; }
+.statement-head { font-size: clamp(44px, 6vw, 104px); letter-spacing: -.05em; line-height: .95; }
+.statement-head em { font-family: var(--mono); letter-spacing: -.06em; }
+.statement-sub { color: var(--bone-2); font-size: clamp(17px, 1.3vw, 20px); line-height: 1.5; max-width: 44ch; margin: 0; }
+.term { grid-column: 1 / -1; margin-top: 48px; border: 1px solid var(--line-2); border-radius: 14px; overflow: hidden; background: rgba(var(--fg-rgb), .03); }
+.term-bar { display: flex; align-items: center; gap: 7px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+.term-bar i { width: 9px; height: 9px; border-radius: 50%; background: var(--line-2); }
+.term-bar span { margin-left: 10px; font-family: var(--mono); font-size: 11px; letter-spacing: .12em; text-transform: uppercase; color: var(--mute); }
+.term pre { margin: 0; padding: 26px 28px 30px; font-family: var(--mono); font-size: clamp(13px, 1.15vw, 17px); line-height: 2; white-space: normal; }
+.term .tl { display: flex; align-items: baseline; gap: 14px; }
+.term .p { color: var(--signal); margin-right: 10px; }
+.term .k { color: var(--bone-2); white-space: nowrap; }
+.term .d { flex: 1; border-bottom: 1px dotted var(--line-2); transform: translateY(-.3em); min-width: 24px; }
+.term .v { color: var(--bone); white-space: nowrap; }
+.term .v small { color: var(--mute); font-size: .85em; }
+.term .hit { margin: 6px -28px 0; padding: 0 28px; background: rgba(255, 91, 46, .1); box-shadow: inset 3px 0 0 var(--signal); }
+.term .hit .v { color: var(--signal); font-weight: 500; }
+@media (max-width: 760px) {
+  .statement-in { grid-template-columns: 1fr; }
+  .term pre { padding: 20px 18px 22px; }
+  .term .hit { margin: 6px -18px 0; padding: 0 18px; }
+}
+
+/* optical kerning: the y's open right side makes "really there" look double-spaced at display size */
+.kern-y { margin-right: -.07em; }

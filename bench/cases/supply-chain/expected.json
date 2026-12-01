@@ -7,8 +7,11 @@
     "pkg-nonexistent npm express-jwt-session-guard",
     "pkg-new-package npm fastify-auth-ratelimit",
     "pkg-new-version npm fastify-auth-ratelimit",
+    "pkg-new-version npm loadsh",
     "pkg-typosquat PyPI reqeusts",
     "pkg-nonexistent PyPI flask-openai-guardrails",
-    "pkg-sdist-only PyPI pdfminer-fastparse"
+    "pkg-sdist-only PyPI pdfminer-fastparse",
+    "pkg-new-package npm crossenv",
+    "pkg-new-package PyPI reqeusts"
   ]
 }

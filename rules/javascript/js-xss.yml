@@ -21,12 +21,23 @@ rules:
               - pattern-inside: function ($REQ, $RES, ...) {...}
               - pattern-inside: function $F($REQ, $RES, ...) {...}
               - pattern-inside: ($REQ, $RES, ...) => {...}
+          # Named like a request: `(modal, data) => modal.body` is a dialog, not a handler.
+          - metavariable-regex:
+              metavariable: $REQ
+              regex: (?i)^_*(req|request|r|httpreq|httprequest|incomingrequest|event)$
           - pattern-either:
               - pattern: $REQ.query
               - pattern: $REQ.body
               - pattern: $REQ.params
               - pattern: $REQ.headers
               - pattern: $REQ.cookies
+          # A function that merely has two parameters isn't a handler: `entityManager.query(sql)` is a call, and
+          # Express request fields are never called.
+          - pattern-not-inside: $REQ.query(...)
+          - pattern-not-inside: $REQ.body(...)
+          - pattern-not-inside: $REQ.params(...)
+          - pattern-not-inside: $REQ.headers(...)
+          - pattern-not-inside: $REQ.cookies(...)
       # Browser: attacker-controlled parts of the URL.
       - pattern-either:
           - pattern: location.hash
@@ -70,6 +81,10 @@ rules:
                       - pattern-inside: function ($REQ, $RES, ...) {...}
                       - pattern-inside: function $F($REQ, $RES, ...) {...}
                       - pattern-inside: ($REQ, $RES, ...) => {...}
+                  # Named like a request: `(modal, data) => modal.body` is a dialog, not a handler.
+                  - metavariable-regex:
+                      metavariable: $REQ
+                      regex: (?i)^_*(req|request|r|httpreq|httprequest|incomingrequest|event)$
                   - pattern-either:
                       - pattern: $RES.send($X)
                       - pattern: $RES.write($X, ...)
@@ -86,6 +101,113 @@ rules:
                   - pattern-not: $RES.send($A.map(...))
                   - pattern-not: $RES.send($A.filter(...))
                   - pattern-not: $RES.send(Object.$KEYS(...))
+                  # A download or an explicitly non-HTML response is not rendered as a page.
+                  # (Images and PDF are not parsed as HTML. SVG is: it can carry script, so it is not here.)
+                  - pattern-not-inside: |
+                      $RES.$SET("Content-Type", "image/png");
+                      ...
+                  - pattern-not-inside: |
+                      $RES.$SET("Content-Type", "image/jpeg");
+                      ...
+                  - pattern-not-inside: |
+                      $RES.$SET("Content-Type", "image/gif");
+                      ...
+                  - pattern-not-inside: |
+                      $RES.$SET("Content-Type", "image/webp");
+                      ...
+                  - pattern-not-inside: |
+                      $RES.$SET("Content-Type", "application/pdf");
+                      ...
+                  - pattern-not-inside: |
+                      $RES.type("png");
+                      ...
+                  - pattern-not-inside: |
+                      $RES.type("jpeg");
+                      ...
+                  - pattern-not-inside: |
+                      $RES.type("jpg");
+                      ...
+                  - pattern-not-inside: |
+                      $RES.type("gif");
+                      ...
+                  - pattern-not-inside: |
+                      $RES.type("webp");
+                      ...
+                  - pattern-not-inside: |
+                      $RES.type("pdf");
+                      ...
+                  - pattern-not-inside: |
+                      $RES.writeHead($CODE, {..., "Content-Type": "text/plain", ...});
+                      ...
+                  - pattern-not-inside: |
+                      $RES.writeHead($CODE, {..., "Content-Type": "application/json", ...});
+                      ...
+                  - pattern-not-inside: |
+                      $RES.writeHead($CODE, {..., "Content-Type": "text/csv", ...});
+                      ...
+                  - pattern-not-inside: |
+                      $RES.writeHead($CODE, {..., "Content-Type": "application/octet-stream", ...});
+                      ...
+                  - pattern-not-inside: |
+                      $RES.writeHead($CODE, {..., "Content-Type": "text/plain;charset=UTF-8", ...});
+                      ...
+                  - pattern-not-inside: |
+                      $RES.writeHead($CODE, {..., "Content-Type": "text/plain; charset=utf-8", ...});
+                      ...
+                  - pattern-not-inside: |
+                      $RES.writeHead($CODE, {..., "Content-Type": "application/json; charset=utf-8", ...});
+                      ...
+                  - pattern-not-inside: |
+                      $RES.attachment(...);
+                      ...
+                  - pattern-not-inside: |
+                      $RES.type("json");
+                      ...
+                  - pattern-not-inside: |
+                      $RES.type("text");
+                      ...
+                  - pattern-not-inside: |
+                      $RES.type("txt");
+                      ...
+                  - pattern-not-inside: |
+                      $RES.type("csv");
+                      ...
+                  - pattern-not-inside: |
+                      $RES.type("text/plain");
+                      ...
+                  - pattern-not-inside: |
+                      $RES.type("application/json");
+                      ...
+                  - pattern-not-inside: |
+                      $RES.type("text/csv");
+                      ...
+                  - pattern-not-inside: |
+                      $RES.type("application/octet-stream");
+                      ...
+                  - pattern-not-inside: |
+                      $RES.$SET("Content-Type", "text/plain");
+                      ...
+                  - pattern-not-inside: |
+                      $RES.$SET("Content-Type", "application/json");
+                      ...
+                  - pattern-not-inside: |
+                      $RES.$SET("Content-Type", "text/csv");
+                      ...
+                  - pattern-not-inside: |
+                      $RES.$SET("Content-Type", "application/octet-stream");
+                      ...
+                  - pattern-not-inside: |
+                      $RES.contentType("text/plain");
+                      ...
+                  - pattern-not-inside: |
+                      $RES.contentType("application/json");
+                      ...
+                  - pattern-not-inside: |
+                      $RES.contentType("text/csv");
+                      ...
+                  - pattern-not-inside: |
+                      $RES.contentType("application/octet-stream");
+                      ...
               - pattern: $EL.innerHTML = $X
               - pattern: $EL.outerHTML = $X
               - pattern: $EL.insertAdjacentHTML($POS, $X)

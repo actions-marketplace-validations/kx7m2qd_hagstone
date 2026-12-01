@@ -19,12 +19,23 @@ rules:
               - pattern-inside: function ($REQ, $RES, ...) {...}
               - pattern-inside: function $F($REQ, $RES, ...) {...}
               - pattern-inside: ($REQ, $RES, ...) => {...}
+          # Named like a request: `(modal, data) => modal.body` is a dialog, not a handler.
+          - metavariable-regex:
+              metavariable: $REQ
+              regex: (?i)^_*(req|request|r|httpreq|httprequest|incomingrequest|event)$
           - pattern-either:
               - pattern: $REQ.query
               - pattern: $REQ.body
               - pattern: $REQ.params
               - pattern: $REQ.headers
               - pattern: $REQ.cookies
+          # A function that merely has two parameters isn't a handler: `entityManager.query(sql)` is a call, and
+          # Express request fields are never called.
+          - pattern-not-inside: $REQ.query(...)
+          - pattern-not-inside: $REQ.body(...)
+          - pattern-not-inside: $REQ.params(...)
+          - pattern-not-inside: $REQ.headers(...)
+          - pattern-not-inside: $REQ.cookies(...)
     pattern-sanitizers:
       - pattern: parseInt(...)
       - pattern: Number(...)
@@ -39,4 +50,56 @@ rules:
               - pattern: $DB.whereRaw($SQL, ...)
               - pattern: $DB.$queryRawUnsafe($SQL, ...)
               - pattern: $DB.$executeRawUnsafe($SQL, ...)
+          # `strapi.db.query('api::article.article').findOne(...)`: query() takes a model name and
+          # returns a query builder, not SQL. A raw query's promise (`.then`) still reports.
+          # `.execute()` / `.query()` are common names outside databases: an HTTP interceptor, a command bus,
+          # a job runner. A receiver named for one of those, or an argument named for a request or command
+          # object, is not SQL.
+          - metavariable-regex:
+              metavariable: $DB
+              regex: ^(?![\w$.]*(?i:interceptor|command|workflow|usecase|handler|pipeline|job|task|action|http|axios|fetcher|graphql|apollo|kernel)[\w$]*$)
+          - metavariable-regex:
+              metavariable: $SQL
+              regex: ^(?![\w$.]*(?i:request|command|action|event|job|task|operation)s?$)
+          - pattern-not-inside: $DB.query($SQL).findOne(...)
+          - pattern-not-inside: $DB.query($SQL).findMany(...)
+          - pattern-not-inside: $DB.query($SQL).findPage(...)
+          - pattern-not-inside: $DB.query($SQL).findWithCount(...)
+          - pattern-not-inside: $DB.query($SQL).count(...)
+          - pattern-not-inside: $DB.query($SQL).create(...)
+          - pattern-not-inside: $DB.query($SQL).createMany(...)
+          - pattern-not-inside: $DB.query($SQL).update(...)
+          - pattern-not-inside: $DB.query($SQL).updateMany(...)
+          - pattern-not-inside: $DB.query($SQL).delete(...)
+          - pattern-not-inside: $DB.query($SQL).deleteMany(...)
+          - pattern-not-inside: $DB.query($SQL).populate(...)
+          - pattern-not-inside: $DB.query($SQL).load(...)
+          # The value was matched exactly against an allowlist first (`if (ALLOWED.includes(v))`),
+          # directly or through a boolean (`const ok = typeof v === 'string' && ALLOWED.includes(v)`).
+          # A negated check (`if (!ALLOWED.includes(v))`) is not a guard and still reports. Opengrep
+          # matches the whole if statement, so an `else` branch of such a check is skipped too.
+          - pattern-not-inside: |
+              if ($LIST.includes($SQL)) { ... }
+          - pattern-not-inside: |
+              $OK = $LIST.includes($SQL);
+              ...
+              if ($OK) { ... }
+          - pattern-not-inside: |
+              if ($A && $LIST.includes($SQL)) { ... }
+          - pattern-not-inside: |
+              $OK = $A && $LIST.includes($SQL);
+              ...
+              if ($OK) { ... }
+          - pattern-not-inside: |
+              if ($LIST.has($SQL)) { ... }
+          - pattern-not-inside: |
+              $OK = $LIST.has($SQL);
+              ...
+              if ($OK) { ... }
+          - pattern-not-inside: |
+              if ($A && $LIST.has($SQL)) { ... }
+          - pattern-not-inside: |
+              $OK = $A && $LIST.has($SQL);
+              ...
+              if ($OK) { ... }
           - focus-metavariable: $SQL

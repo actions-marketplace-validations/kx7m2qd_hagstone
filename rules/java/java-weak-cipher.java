@@ -32,3 +32,21 @@ public class Ciphers {
     Cipher c = Cipher.getInstance("RSA/ECB/OAEPWithSHA-256AndMGF1Padding");
   }
 }
+
+class BackupEncryption {
+    byte[] encrypt(byte[] keyBytes, byte[] iv, byte[] data) throws Exception {
+        // ok: java-weak-cipher
+        var cipher = Cipher.getInstance("AES/GCM/NoPadding");
+        // ok: java-weak-cipher
+        cipher.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(keyBytes, "AES"), new GCMParameterSpec(128, iv));
+        return cipher.doFinal(data);
+    }
+
+    byte[] legacy(byte[] keyBytes, byte[] data) throws Exception {
+        // ruleid: java-weak-cipher
+        var cipher = Cipher.getInstance("DESede/CBC/PKCS5Padding");
+        // ruleid: java-weak-cipher
+        cipher.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(keyBytes, "DESede"));
+        return cipher.doFinal(data);
+    }
+}

@@ -59,3 +59,11 @@ rules:
           - pattern-not-inside: |
               $F.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "");
               ...
+          # Turning secure processing on through the API also sets ACCESS_EXTERNAL_DTD and
+          # ACCESS_EXTERNAL_SCHEMA to "" (JAXP, JDK 7u40+), so no external entity is fetched.
+          - pattern-not-inside: |
+              $F.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+              ...
+          - pattern-not-inside: |
+              $F.setFeature("http://javax.xml.XMLConstants/feature/secure-processing", true);
+              ...

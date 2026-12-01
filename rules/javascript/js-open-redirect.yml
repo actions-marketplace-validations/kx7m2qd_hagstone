@@ -19,31 +19,62 @@ rules:
               - pattern-inside: function ($REQ, $RES, ...) {...}
               - pattern-inside: function $F($REQ, $RES, ...) {...}
               - pattern-inside: ($REQ, $RES, ...) => {...}
+          # Named like a request: `(modal, data) => modal.body` is a dialog, not a handler.
+          - metavariable-regex:
+              metavariable: $REQ
+              regex: (?i)^_*(req|request|r|httpreq|httprequest|incomingrequest|event)$
           - pattern-either:
               - pattern: $REQ.query
               - pattern: $REQ.body
               - pattern: $REQ.params
               - pattern: $REQ.headers
               - pattern: $REQ.cookies
+          # A function that merely has two parameters isn't a handler: `entityManager.query(sql)` is a call, and
+          # Express request fields are never called.
+          - pattern-not-inside: $REQ.query(...)
+          - pattern-not-inside: $REQ.body(...)
+          - pattern-not-inside: $REQ.params(...)
+          - pattern-not-inside: $REQ.headers(...)
+          - pattern-not-inside: $REQ.cookies(...)
     pattern-sanitizers:
       # A literal prefix that pins the host (`https://host/…`) or a path (`/x…`, not `//`).
       - patterns:
           - pattern: '"$PREFIX" + $X'
           - metavariable-regex:
               metavariable: $PREFIX
-              regex: ^(https?://[^/]+/|/[^/\\])
+              regex: ^(https?://[^/]+/|/[^/\\]|\./)
       - patterns:
           - pattern: '`$PREFIX${$X}`'
           - metavariable-regex:
               metavariable: $PREFIX
-              regex: ^(https?://[^/]+/|/[^/\\])
+              regex: ^(https?://[^/]+/|/[^/\\]|\./)
       - pattern: encodeURIComponent(...)
+      # A signed token's payload was written by the server (Directus keeps the checked login
+      # redirect in a JWT cookie between the two OAuth legs).
+      - pattern-either:
+          - pattern: jwt.verify(...)
+          - pattern: $J.verifyJWT(...)
+          - pattern: verifyJWT(...)
+      # The app's own redirect check (`resolveLoginRedirect(x)`, `getSafeRedirectUrl(x)`).
+      - patterns:
+          - pattern-either:
+              - pattern: $FN(...)
+              - pattern: $OBJ.$FN(...)
+          - metavariable-regex:
+              metavariable: $FN
+              regex: (?i)^(resolve|validate|sanitize|check|verify|get_?safe|safe|allowed|whitelist|allowlist)\w*(redirect|url|return_?to|next)\w*$
     pattern-sinks:
       - patterns:
           - pattern-either:
               - pattern: $RES.redirect($X)
               - pattern: $RES.redirect($STATUS, $X)
-              - pattern: $RES.location($X)
+              # `.location()` is also a common lookup name (`storage.location(disk)` in Directus):
+              # only a response object's counts.
+              - patterns:
+                  - pattern: $LOCRES.location($X)
+                  - metavariable-regex:
+                      metavariable: $LOCRES
+                      regex: (?i)^(.*\.)?(res|resp|response|reply|rep)$
               - pattern: $RES.setHeader("=~/(?i)^location$/", $X)
               - pattern: $RES.set("=~/(?i)^location$/", $X)
               - pattern: '$RES.writeHead($STATUS, {..., Location: $X, ...})'

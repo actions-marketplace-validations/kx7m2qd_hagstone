@@ -12,6 +12,7 @@
     "AWS-0177": "Deletion protection is resilience, not exposure",
     "DS-0001": "Image tag :latest is a reproducibility issue, not an exposure (see KSV-0013)",
     "DS-0002": "A non-root image user is defense in depth; the exposure is what the container can reach, which the Kubernetes checks (privileged, host access) report",
+    "DS-0013": "`RUN cd ...` instead of WORKDIR is a Dockerfile style issue; it exposes nothing",
     "DS-0017": "`apt-get update` in its own RUN layer gives stale package lists, a build-cache issue, not an exposure",
     "DS-0022": "MAINTAINER is deprecated syntax, a lint issue",
     "DS-0029": "--no-install-recommends keeps images small; extra packages expose nothing on their own",

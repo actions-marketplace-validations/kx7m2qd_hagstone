@@ -44,3 +44,26 @@ app.get('/after-login', (req, res) => {
   // ok: js-open-redirect
   res.redirect('/dashboard');
 });
+
+// Directus: a storage disk lookup, not a Location header.
+app.get('/assets/:id', async (req, res) => {
+  // ok: js-open-redirect
+  const disk = storage.location(req.query.storage);
+  // ruleid: js-open-redirect
+  res.location(req.query.next);
+  res.sendStatus(302);
+});
+
+// Directus OAuth: the redirect is checked, then carried in a signed cookie.
+app.get('/auth/login/:provider', (req, res) => {
+  const redirect = resolveLoginRedirect(req.query.redirect, { provider: req.params.provider });
+  // ok: js-open-redirect
+  res.redirect(redirect);
+});
+app.get('/auth/login/:provider/callback', (req, res) => {
+  const tokenData = verifyJWT(req.cookies.oauth2, getSecret());
+  // ok: js-open-redirect
+  res.redirect(tokenData.redirect);
+  // ok: js-open-redirect
+  res.redirect(303, `./callback?${new URLSearchParams(req.body)}`);
+});

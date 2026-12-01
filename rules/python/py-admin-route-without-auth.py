@@ -36,6 +36,20 @@ def stats():
 
 
 # ok: py-admin-route-without-auth
+@admin.route("/admin/users")
+@admins_only
+def users_listing():
+    return jsonify({})
+
+
+# ruleid: py-admin-route-without-auth
+@admin.route("/admin/cache")
+@cache_only
+def cache_listing():
+    return jsonify({})
+
+
+# ok: py-admin-route-without-auth
 @app.get("/admin/report")
 def report():
     if not current_user.is_authenticated:

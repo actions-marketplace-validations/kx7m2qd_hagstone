@@ -134,3 +134,28 @@ export function exportEscaped(root: string, title: string) {
 
 declare function serializeFilename(s: string): string;
 declare function escapeHtml(s: string): string;
+
+function schemaDirFor(nodesRoot: string, schemaPath: string, sourceDir: string): string {
+  // ok: js-path-join-unchecked
+  const schemaDir = path.join(nodesRoot, schemaPath);
+  return isContainedWithin(nodesRoot, schemaDir) ? schemaDir : sourceDir;
+}
+
+function attachmentPath(param1: string, filename: string) {
+  // ok: js-path-join-unchecked
+  return joinUnder(path.join("nc", param1, "uploads"), ...filename.split("/"));
+}
+
+function checkedTooLate(root: string, name: string) {
+  // ruleid: js-path-join-unchecked
+  const p = path.join(root, name);
+  fs.readFileSync(p);
+  return isContainedWithin(root, p);
+}
+
+function guarded(root: string, name: string) {
+  // ok: js-path-join-unchecked
+  const p = path.join(root, name);
+  if (!isPathInside(p, root)) throw new Error("outside");
+  return fs.readFileSync(p);
+}

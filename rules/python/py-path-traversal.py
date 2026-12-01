@@ -105,3 +105,24 @@ def dotdot_safe():
 def fixed():
     # ok: py-path-traversal
     return open(os.path.join(UPLOADS, "index.html")).read()
+
+
+def localfiles_data(request):
+    path = request.GET.get("d")
+    full_path_dir = os.path.normpath(os.path.dirname(path))
+    storages = Storage.objects.annotate(_full_path=Value(full_path_dir)).filter(_full_path__startswith=F("path"))
+    # ok: py-path-traversal
+    if storages.exists():
+        # ruleid: py-path-traversal
+        return open(path).read()
+
+
+def invite(request):
+    email = request.POST.get("email")
+    suggestions = Invite.objects.all()
+    # ok: py-path-traversal
+    if suggestions.filter(email=email).exists():
+        return None
+    p = pathlib.Path(request.GET.get("f"))
+    # ruleid: py-path-traversal
+    return p.exists()

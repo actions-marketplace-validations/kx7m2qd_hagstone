@@ -3,7 +3,7 @@ import { createReadStream } from "node:fs";
 import { chmod, mkdir, mkdtemp, rename, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { ENGINES, currentPlatform, type Artifact, type BinaryEngine as EngineName } from "./manifest.js";
+import { ENGINES, binaryName, currentPlatform, type Artifact, type BinaryEngine as EngineName } from "./manifest.js";
 import { run } from "./run.js";
 
 export function cacheRoot(): string {
@@ -15,7 +15,7 @@ export function cacheRoot(): string {
 
 export function enginePath(name: EngineName): string {
   const spec = ENGINES[name];
-  return join(cacheRoot(), "engines", name, spec.version, spec.binary);
+  return join(cacheRoot(), "engines", name, spec.version, binaryName(spec));
 }
 
 export function overrideVar(name: EngineName): string {
@@ -108,13 +108,15 @@ export async function installEngine(name: EngineName): Promise<string> {
   try {
     let staged: string;
     if (artifact.archive) {
-      const archivePath = join(work, "artifact.tar.gz");
+      const zip = artifact.archive.type === "zip";
+      const archivePath = join(work, zip ? "artifact.zip" : "artifact.tar.gz");
       await writeFile(archivePath, bytes, { mode: 0o600 });
-      const { code, stderr } = await run("tar", ["-xzf", archivePath, "-C", work, "--", artifact.archive.member]);
+      // Zip archives are only pinned for Windows, whose built-in tar (bsdtar) reads them.
+      const { code, stderr } = await run("tar", [zip ? "-xf" : "-xzf", archivePath, "-C", work, "--", artifact.archive.member]);
       if (code !== 0) throw new Error(`Extracting ${name}: ${stderr}`);
       staged = join(work, artifact.archive.member);
     } else {
-      staged = join(work, spec.binary);
+      staged = join(work, binaryName(spec));
       await writeFile(staged, bytes, { mode: 0o600 });
     }
     const binHash = await sha256File(staged);

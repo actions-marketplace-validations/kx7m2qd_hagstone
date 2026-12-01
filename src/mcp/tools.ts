@@ -375,7 +375,7 @@ export function createTools(rootArg: string, deps: ToolDeps = {}): Tool[] {
       const version = optString(args, "version")?.trim();
 
       const ref: PkgRef = { ecosystem, name, ...(version ? { version } : {}), direct: true, file: "(check_package)", line: 1 };
-      const out = await assessRefs([ref], [], deps.pkgrisk ?? {});
+      const out = await assessRefs([ref], [], { ...deps.pkgrisk, reportEstablishedLookalikes: true });
       const rules = new Set(out.findings.map((f) => f.ruleId));
       const unreachable = out.warnings.some((w) => w.includes("registry unreachable"));
       const verdict =

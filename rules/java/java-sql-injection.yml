@@ -100,9 +100,19 @@ rules:
                   - metavariable-regex:
                       metavariable: $Q
                       regex: ^(query|update|execute|queryForList|queryForObject|queryForMap|queryForRowSet|queryForStream|batchUpdate)$
-              - pattern: (javax.persistence.EntityManager $E).$Q($SQL, ...)
-              - pattern: (jakarta.persistence.EntityManager $E).$Q($SQL, ...)
-              - pattern: (org.hibernate.Session $E).$Q($SQL, ...)
+              # Only the methods that take query text. `remove(entity)`, `find(...)`, `merge(...)` and
+              # `createQuery(CriteriaQuery)` build no SQL from strings.
+              - patterns:
+                  - pattern-either:
+                      - pattern: (javax.persistence.EntityManager $E).$Q((String $SQL), ...)
+                      - pattern: (jakarta.persistence.EntityManager $E).$Q((String $SQL), ...)
+                      - pattern: (org.hibernate.Session $E).$Q((String $SQL), ...)
+                      - pattern: (javax.persistence.EntityManager $E).$Q($SQL + $Y, ...)
+                      - pattern: (jakarta.persistence.EntityManager $E).$Q($SQL + $Y, ...)
+                      - pattern: (org.hibernate.Session $E).$Q($SQL + $Y, ...)
+                  - metavariable-regex:
+                      metavariable: $Q
+                      regex: ^(createQuery|createNativeQuery|createSQLQuery|createMutationQuery|createSelectionQuery|createNativeMutationQuery)$
               - pattern: $E.createNativeQuery($SQL, ...)
               - pattern: $E.createSQLQuery($SQL, ...)
           - focus-metavariable: $SQL

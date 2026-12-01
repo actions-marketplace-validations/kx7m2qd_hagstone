@@ -22,6 +22,7 @@ import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, relative, sep } from "node:path";
 import { isIgnored } from "../core/ignore.js";
+import { declaredStringMethods, literalOnlyBuilders, type BuilderMethod } from "./java-builders.js";
 import { pathScope } from "../core/scope.js";
 
 export const MAX_ROUNDS = 5;
@@ -46,6 +47,11 @@ export interface SinkSummary {
   index: number;
   /** Declared type of that parameter, set when the method is overloaded: the call must pass that type. */
   argType?: string;
+  /**
+   * Number of parameters, set when the method is overloaded and the overload isn't varargs: the call must
+   * pass exactly that many, so `toLongArray(ids)` doesn't match the summary of `toLongArray(split, str)`.
+   */
+  arity?: number;
   /** The sink inside the summarised method (followed through chained summaries). */
   inner: Loc;
 }
@@ -188,11 +194,20 @@ const RETURN_SINKS = `      - patterns:
           - focus-metavariable: $E
 `;
 
+/**
+ * A call on a receiver of one of `names`. One pattern with a `metavariable-type` list, not one typed
+ * pattern per name: a class with many related types (an interface with dozens of implementations)
+ * would otherwise multiply into dozens of patterns that every file is matched against.
+ */
 function callPattern(names: string[], recv: string, method: string, args: string): string {
-  const typed = names.map((n) => `              - pattern: (${n} ${recv}).${method}(${args})\n`).join("");
   const alternation = names.map((n) => n.replace(/\./g, "\\.")).join("|");
   return (
-    typed +
+    `              - patterns:
+                  - pattern: ${recv}.${method}(${args})
+                  - metavariable-type:
+                      metavariable: ${recv}
+                      types: [${names.map((n) => JSON.stringify(n)).join(", ")}]
+` +
     `              - patterns:
                   - pattern: ${recv}.${method}(${args})
                   - metavariable-regex:
@@ -204,15 +219,48 @@ function callPattern(names: string[], recv: string, method: string, args: string
 
 function sinkPattern(s: SinkSummary, types: TypeInfo): string {
   const before = Array.from({ length: s.index }, (_, i) => `$XA${i}, `).join("");
+  const after = s.arity === undefined ? ", ..." : Array.from({ length: s.arity - s.index - 1 }, (_, i) => `, $XB${i}`).join("");
   return `      - patterns:
           - pattern-either:
-${callPattern(typeNames(s.cls, types), `$XF${s.id}`, s.method, `${before}${s.argType ? `(${s.argType} $XARG)` : "$XARG"}, ...`)}          - focus-metavariable: $XARG
+${callPattern(typeNames(s.cls, types), `$XF${s.id}`, s.method, `${before}${s.argType ? `(${s.argType} $XARG)` : "$XARG"}${after}`)}          - focus-metavariable: $XARG
 `;
 }
 
 function sourcePattern(s: SourceSummary, types: TypeInfo): string {
   return `      - pattern-either:
 ${callPattern(typeNames(s.cls, types), `$XS${s.id}`, s.method, "...").replace(/^ {4}/gm, "")}`;
+}
+
+/**
+ * One sanitizer for every proven builder: a call of one of the method names on one of the classes.
+ * A name is used only if every class declaring a String method with that name proved it, so mixing
+ * names and classes can't clean a call that wasn't proven. One pattern keeps the rules fast.
+ */
+export function builderSanitizer(builders: BuilderMethod[], types: TypeInfo, declared?: Map<string, Set<string>>): string {
+  if (!builders.length) return "";
+  const byName = new Map<string, Set<string>>();
+  for (const b of builders) byName.set(b.method, new Set([...(byName.get(b.method) ?? []), b.cls]));
+  const names = [...byName].filter(([n, cls]) => !declared || [...(declared.get(n) ?? [])].every((c) => cls.has(c))).map(([n]) => n);
+  if (!names.length) return "";
+  const classes = [...new Set(builders.filter((b) => names.includes(b.method)).flatMap((b) => typeNames(b.cls, types)))].sort();
+  return `      - patterns:
+          - pattern-either:
+              - pattern: $XQB.$XQM(...)
+          - metavariable-regex:
+              metavariable: $XQM
+              regex: ^(${names.sort().join("|")})$
+          - pattern-either:
+              - patterns:
+                  - pattern: $XQB.$XQM(...)
+                  - metavariable-type:
+                      metavariable: $XQB
+                      types: [${classes.map((c) => JSON.stringify(c)).join(", ")}]
+              - patterns:
+                  - pattern: $XQB.$XQM(...)
+                  - metavariable-regex:
+                      metavariable: $XQB
+                      regex: ^(${classes.map((c) => c.replace(/\./g, "\\.")).join("|")})$
+`;
 }
 
 export function insertAfter(text: string, key: string, extra: string): string {
@@ -268,7 +316,12 @@ const NOT_A_TYPE = /^(?:new|return|throw|else|case|yield)$/;
 
 /** Parameter types (generics stripped) of each declaration of `method` in a Java file. Pure. */
 export function declarations(text: string, method: string): string[][] {
-  const out: string[][] = [];
+  return declarationsWithLines(text, method).map((d) => d.params);
+}
+
+/** Like `declarations`, with the 1-based line each declaration's name is on. */
+export function declarationsWithLines(text: string, method: string): { line: number; params: string[] }[] {
+  const out: { line: number; params: string[] }[] = [];
   const code = text.replace(/\/\*[\s\S]*?\*\//g, (c) => " ".repeat(c.length)).replace(/\/\/.*$/gm, (c) => " ".repeat(c.length));
   const name = method.replace(/[$]/g, "\\$&");
   for (const m of code.matchAll(new RegExp(`([\\w\\]>]+)\\s+${name}\\s*\\(`, "g"))) {
@@ -287,7 +340,8 @@ export function declarations(text: string, method: string): string[][] {
       else cur += ch;
     }
     if (cur.trim()) params.push(cur);
-    out.push(params.map((p) => paramType(p.replace(/\bfinal\b/g, "").trim().replace(/\s+\S+$/, ""))));
+    const line = code.slice(0, m.index!).split("\n").length;
+    out.push({ line, params: params.map((p) => paramType(p.replace(/\bfinal\b/g, "").trim().replace(/\s+\S+$/, ""))) });
   }
   return out;
 }
@@ -356,6 +410,12 @@ export function calledElsewhere(index: CallIndex, types: TypeInfo, cls: string, 
   return false;
 }
 
+/** Files that may call `cls.method`: they call `.method(` and name `cls` or a related type. Pure. */
+export function callersOf(index: CallIndex, types: TypeInfo, cls: string, method: string): string[] {
+  const related = relatedTypes(cls, types);
+  return [...(index.calls.get(method) ?? [])].filter((f) => related.some((t) => index.mentions.get(t)?.has(f)));
+}
+
 /**
  * Build cross-file summaries for the Java project at `root` and write rule copies that use them.
  * Returns undefined when the project has no Java files.
@@ -365,16 +425,27 @@ export async function buildJavaXfile(root: string, ignores: string[], javaRulesD
   if (!files.length) return undefined;
   const types = newTypeInfo();
   const calls = newCallIndex();
+  const texts: { text: string }[] = [];
   for (const f of files) {
     const text = await readFile(f, "utf8");
     const rel = relPath(relative(root, f));
     parseTypes(text, types, rel);
     collectCalls(rel, text, calls);
+    texts.push({ text });
   }
+  // The result of a method proven to build its String from fixed text only is clean (java-builders.ts).
+  const builderSanitizers = builderSanitizer(literalOnlyBuilders(texts), types, declaredStringMethods(texts));
+  const withBuilders = (text: string) =>
+    !builderSanitizers
+      ? text
+      : text.includes("    pattern-sanitizers:\n")
+        ? insertAfter(text, "pattern-sanitizers", builderSanitizers)
+        : text.replace("    pattern-sinks:\n", `    pattern-sanitizers:\n${builderSanitizers}    pattern-sinks:\n`);
 
   const rules = new Map<string, string>();
   for (const name of (await readdir(javaRulesDir)).filter((n) => n.endsWith(".yml")).sort()) {
-    rules.set(name.slice(0, -4), await readFile(join(javaRulesDir, name), "utf8"));
+    const text = await readFile(join(javaRulesDir, name), "utf8");
+    rules.set(name.slice(0, -4), isRequestRule(text) ? withBuilders(text) : text);
   }
   const requestRules = [...rules].filter(([, t]) => isRequestRule(t));
   const sinks: SinkSummary[] = [];
@@ -425,13 +496,20 @@ ${RETURN_SINKS}`,
     );
   };
 
+  // Round 1 scans every file. A later round can only find something new in a file that calls a method
+  // summarised in the round before (that is how a chain grows one link per round), so it scans just those.
   let rounds = 0;
+  let targets: string[] | undefined;
   for (; rounds < MAX_ROUNDS; rounds++) {
     const dir = await mkdtemp(join(tmpdir(), "hagstone-xfile-"));
     const results = await writeSummaryRules(dir)
-      .then(() => run(dir))
+      .then(() => run(dir, targets))
       .finally(() => rm(dir, { recursive: true, force: true }));
     let added = 0;
+    const next = new Set<string>();
+    const grew = (cls: string, method: string) => {
+      for (const f of callersOf(calls, types, cls, method)) next.add(f);
+    };
     const texts = new Map<string, string>();
     const textOf = async (p: string) => texts.get(p) ?? texts.set(p, await readFile(join(root, p), "utf8").catch(() => "")).get(p)!;
     for (const r of results) {
@@ -447,6 +525,7 @@ ${RETURN_SINKS}`,
         sourceKeys.add(key);
         sources.push({ id: sources.length, cls, method });
         added++;
+        grew(cls, method);
         continue;
       }
       const rule = id.replace(/^xf-param-/, "");
@@ -458,14 +537,18 @@ ${RETURN_SINKS}`,
         sinkKeys.add(key);
         const via = injectedSink(r);
         const inner = via !== undefined && sinks[via] ? sinks[via].inner : locOf(r);
-        const decls = declarations(await textOf(r.path), method);
+        const decls = declarationsWithLines(await textOf(r.path), method);
         const t = paramType(mv(r, `$T${k}`) ?? "");
         const argType = decls.length > 1 && /^[\w.]+(?:\[\])*$/.test(t) ? t : undefined;
-        sinks.push({ id: sinks.length, rule, cls, method, index: k, argType, inner });
+        const own = decls.find((d) => d.line >= r.start.line && d.line <= r.end.line);
+        const arity = decls.length > 1 && own && !own.params.some((p) => p.includes("...")) ? own.params.length : undefined;
+        sinks.push({ id: sinks.length, rule, cls, method, index: k, argType, arity, inner });
         added++;
+        grew(cls, method);
       }
     }
-    if (!added) break;
+    if (!added || !next.size) break;
+    targets = [...next].sort();
   }
 
   const out = await mkdtemp(join(tmpdir(), "hagstone-java-rules-"));

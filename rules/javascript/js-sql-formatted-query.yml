@@ -1,12 +1,14 @@
 rules:
   - id: js-sql-formatted-query
     languages: [javascript, typescript]
-    severity: WARNING
+    severity: INFO
     message: >-
       A SQL statement is built with a template literal or `+` and passed to a query function. If any
       interpolated value can come from a caller, a request, or another service, it can rewrite the
       query. Use bound parameters (`pool.query('... WHERE id = ANY($1)', [ids])`, Knex bindings,
       Prisma `$queryRaw` tagged templates); identifiers must come from an allowlist.
+      Reported as LOW: this rule sees how the SQL is built, not where each value comes from, so it is a
+      place to review; a traced request-to-query flow is reported by the SQL injection rule instead.
     metadata:
       title: SQL built with string interpolation
       cwe: ["CWE-89: Improper Neutralization of Special Elements used in an SQL Command"]
@@ -22,7 +24,12 @@ rules:
           - pattern: $SRC
           - metavariable-regex:
               metavariable: $SRC
-              regex: (?s).*\$\{(?!\s*(Number|parseInt)\(|\s*this\.[\w$]+\s*\})
+              # Not counted: Number()/parseInt() and unary `+x`, this.x, an UPPER_CASE constant (`${INDEX_NAME}`),
+              # a list of `?` placeholders (`${placeholders}`, `${ids.map(() => '?').join(',')}`) and a
+              # query builder's own compiled SQL (`${select.sql}`, its bindings passed separately), and a
+              # value passed through an escape/quote function (`${escapeTableName(t)}`,
+              # `${driver.escape(name)}`, `${cols.map(escape).join(', ')}`), as with the sanitizers below.
+              regex: (?s).*\$\{(?!\s*(Number|parseInt)\(|\s*\+\s*[\w$.]+\s*\}|\s*this\.[\w$]+\s*\}|\s*[A-Z][A-Z0-9_]*\s*\}|\s*[\w$]*[pP]laceholders?\s*\}|\s*[\w$.]+\.map\(\(\)\s*=>\s*['"]\?\??['"]\)\.join\([^)]*\)\s*\}|\s*[\w$]+\.sql\s*\}|\s*(?:[\w$]+\.)*[\w$]*(?i:escape|quote)[\w$]*\([^()`]*\)\s*\}|\s*[\w$.]+\.map\(\s*(?:[\w$]+\.)*[\w$]*(?i:escape|quote)[\w$]*\s*\)\.join\([^)]*\)\s*\})
           - metavariable-regex:
               metavariable: $SRC
               regex: (?is).*\b(select\s|insert\s+into|update\s.+\sset\s|delete\s+from|where\s|order\s+by|(create|alter|drop)\s+table)

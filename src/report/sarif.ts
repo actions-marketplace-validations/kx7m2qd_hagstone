@@ -1,4 +1,4 @@
-import { VULNERABLE_DEPENDENCY, type Finding, type Severity } from "../core/finding.js";
+import { UNMAINTAINED_DEPENDENCY, VULNERABLE_DEPENDENCY, type Finding, type Severity } from "../core/finding.js";
 import { TOOL_NAME, TOOL_URI, TOOL_VERSION } from "../version.js";
 import type { ScanResult } from "../scan.js";
 
@@ -42,12 +42,21 @@ export function toSarif(result: ScanResult): object {
               id: key,
               name: f.ruleId,
               // One rule covers every vulnerable package, so its text can't be any one finding's title.
-              shortDescription: { text: f.ruleId === VULNERABLE_DEPENDENCY ? "Dependency with known vulnerabilities" : f.title },
+              shortDescription: {
+                text:
+                  f.ruleId === VULNERABLE_DEPENDENCY
+                    ? "Dependency with known vulnerabilities"
+                    : f.ruleId === UNMAINTAINED_DEPENDENCY
+                      ? "Dependency no longer maintained"
+                      : f.title,
+              },
               fullDescription: {
                 text:
                   f.ruleId === VULNERABLE_DEPENDENCY
                     ? "A package version the project installs has published security advisories. Each result lists them and the lowest version that fixes them all."
-                    : f.category === "dependency"
+                    : f.ruleId === UNMAINTAINED_DEPENDENCY
+                      ? "A package the project installs is marked unmaintained by its advisory database. No known vulnerability, but future ones won't be fixed."
+                      : f.category === "dependency"
                       ? f.title
                       : f.message,
               },
@@ -95,6 +104,7 @@ export function toSarif(result: ScanResult): object {
           properties: {
             severity: f.severity,
             ...(f.resurfaced ? { resurfaced: f.resurfaced } : {}),
+            ...(f.lowered ? { loweredReason: f.lowered.reason, originalSeverity: f.lowered.originalSeverity } : {}),
             ...(f.reachability
               ? {
                   reachability: f.reachability.status,

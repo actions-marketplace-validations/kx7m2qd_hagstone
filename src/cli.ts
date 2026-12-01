@@ -76,7 +76,8 @@ Usage:
                                    Default: AGPL/SSPL (high), GPL (medium), non-commercial (high).
 
   Network: osv-scanner sends package names and versions to api.osv.dev; pkgrisk sends the same to
-  registry.npmjs.org and pypi.org; syft looks up Python package licenses on pypi.org. Source code,
+  registry.npmjs.org and pypi.org; syft looks up Python package licenses on pypi.org; Maven parent
+  POMs and BOMs are fetched by name and version from repo1.maven.org (cached). Source code,
   file paths and manifest contents never leave your machine. --offline sends nothing.
 
   ${TOOL_NAME} offline-db [path]   Download the dependency vulnerability databases the project at [path]

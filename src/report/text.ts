@@ -13,6 +13,17 @@ const DIM = "\x1b[2m";
 const BOLD = "\x1b[1m";
 const RESET = "\x1b[0m";
 
+/** What each engine checks, for the "scan incomplete" line. */
+const ENGINE_CHECKS: Record<string, string> = {
+  opengrep: "your code",
+  "osv-scanner": "known-vulnerable dependencies",
+  grype: "known-vulnerable packages",
+  gitleaks: "secrets",
+  pkgrisk: "risky or look-alike packages",
+  trivy: "infrastructure and container config",
+  syft: "licenses",
+};
+
 /** Shorten to `max` characters at a word boundary, marking the cut. */
 function clip(s: string, max: number): string {
   if (s.length <= max) return s;
@@ -48,6 +59,7 @@ export function toText(result: ScanResult, opts: { color: boolean }): string {
       const was = r.originalSeverity ? c(DIM, ` (was ${r.originalSeverity})`) : "";
       lines.push(`         ${c(DIM, "reach:")} ${tag}${was}  ${c(DIM, clip(safe(r.reason), 220))}`);
     }
+    if (f.lowered) lines.push(`         ${c(DIM, "lowered:")} ${c(DIM, `(was ${f.lowered.originalSeverity})`)}  ${c(DIM, clip(safe(f.lowered.reason), 220))}`);
     if (f.resurfaced) lines.push(`         ${c(COLOR.medium, "back:")} ${safe(f.resurfaced).slice(0, 200)}`);
     lines.push(`         ${clip(safe(f.message).split("\n")[0] ?? "", 260)}`);
     lines.push("");
@@ -66,13 +78,34 @@ export function toText(result: ScanResult, opts: { color: boolean }): string {
   const counts = SEVERITY_ORDER.map((s) => [s, result.findings.filter((f) => f.severity === s).length] as const)
     .filter(([, n]) => n > 0)
     .map(([s, n]) => c(COLOR[s], `${n} ${s}`));
+  // A failed engine means part of the project was not checked. Say so first, and never print a bare
+  // "No findings." that reads as "clean".
+  const failed = result.engines.filter((e) => !e.ok);
+  if (failed.length) {
+    const what = failed.map((e) => `${e.engine} (${ENGINE_CHECKS[e.engine] ?? "its checks"})`).join(", ");
+    lines.push(c(COLOR.high, c(BOLD, `Scan incomplete: ${what} failed, so ${failed.length === 1 ? "that part was" : "those parts were"} not checked. Re-run the scan; see the warnings below.`)));
+  }
+  // Files an engine started but could not finish: some checks never ran there. Said up front, like a failure.
+  for (const e of result.engines) {
+    if (!e.ok || !e.partial?.length) continue;
+    const n = e.partial.length;
+    const list = e.partial.slice(0, 5).map((p) => safe(p)).join(", ");
+    lines.push(
+      c(COLOR.medium, c(BOLD, `Partly checked: ${e.engine} ran out of time on ${n} ${n === 1 ? "file" : "files"}, so not every check ran on ${n === 1 ? "it" : "them"}: `)) +
+        c(COLOR.medium, `${list}${n > 5 ? ` and ${n - 5} more (--format json lists all)` : ""}`),
+    );
+  }
+  // Seen but not checked (e.g. dependency versions set by a parent POM): never silent.
+  for (const e of result.engines) {
+    for (const u of e.ok ? (e.unchecked ?? []) : []) lines.push(c(COLOR.medium, c(BOLD, "Not checked: ")) + c(COLOR.medium, safe(u)));
+  }
   lines.push(
     result.findings.length
       ? `${c(BOLD, `${result.findings.length} findings`)}: ${counts.join(", ")}`
-      : c(BOLD, "No findings."),
+      : c(BOLD, failed.length || result.engines.some((e) => e.partial?.length || e.unchecked?.length) ? "No findings from the checks that ran." : "No findings."),
   );
   lines.push(
-    c(DIM, result.engines.map((e) => `${e.engine} ${e.ok ? `${e.findings} in ${e.ms}ms` : "FAILED"}`).join(" · ")),
+    c(DIM, result.engines.map((e) => `${e.engine} ${e.ok ? `${e.findings} in ${e.ms}ms${e.partial?.length ? ` (${e.partial.length} partly checked)` : ""}` : "FAILED"}`).join(" · ")),
   );
   if (result.hiddenInTests)
     lines.push(c(DIM, `${result.hiddenInTests} finding${result.hiddenInTests === 1 ? "" : "s"} in test, example or dev-script code not shown (--include-tests to show)`));

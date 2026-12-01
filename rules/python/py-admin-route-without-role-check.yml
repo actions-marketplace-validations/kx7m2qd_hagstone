@@ -29,7 +29,7 @@ rules:
           - metavariable-regex:
               metavariable: $LOGIN
               regex: ^(login_required|flask_login\.login_required|jwt_required\(.*\)|auth_required\(.*\)|auth\.login_required)$
-          - pattern-not-regex: (?i)(is_admin|is_staff|is_superuser|has_role|roles?_(required|accepted)|admin_required|permission|\brole\b|\.role\s*[!=]=|abort\(403\))
+          - pattern-not-regex: (?i)(is_admin|is_staff|is_superuser|super_?admin|requires?_admin|admin_only|staff_member_required|superuser_required|user_passes_test|has_role|roles?_(required|accepted)|admin_required|permission|\brole\b|\.role\s*[!=]=|abort\(403\))
       - patterns:
           - pattern-inside: |
               class $C(...):

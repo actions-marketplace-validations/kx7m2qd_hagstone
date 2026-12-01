@@ -1,7 +1,7 @@
 rules:
   - id: py-sql-formatted-query
     languages: [python]
-    severity: WARNING
+    severity: INFO
     message: >-
       A SQL statement is built with string formatting (f-string, `%`, `.format` or `+`) and then
       executed. If any interpolated value can come from a caller, a request, a file or another
@@ -9,6 +9,8 @@ rules:
       `cur.execute("... WHERE id = %s", (user_id,))`, `text("... :id").bindparams(id=user_id)`, or
       `pd.read_sql_query(sql, con, params=[...])`. Identifiers (table/column names) must come from
       an allowlist.
+      Reported as LOW: this rule sees how the SQL is built, not where each value comes from, so it is a
+      place to review; a traced request-to-query flow is reported by the SQL injection rule instead.
     metadata:
       title: SQL built with string formatting
       cwe: ["CWE-89: Improper Neutralization of Special Elements used in an SQL Command"]
@@ -17,14 +19,18 @@ rules:
     mode: taint
     options:
       symbolic_propagation: true
+    # Labels: FORMATTED is a value formatted into SQL text. JOINED is SQL text made only of string
+    # literals and joined fragment lists (`" AND ".join(where)`): with the values bound as parameters
+    # that is py-sql-joined-fragments (low), unless a fragment was itself formatted from a variable.
+    # SQL text made only of string literals and UPPER_CASE constants (`"DELETE FROM " + TABLE_NAME`) is not a
+    # source at all.
     pattern-sources:
-      # f-strings, except one whose only interpolation is a run of bind placeholders
-      # (`placeholders = ",".join("?" * len(ids))`). `...` in an f-string pattern does not span
-      # other interpolations, so `f"... FROM {table} WHERE id IN ({placeholders})"` stays a source.
-      - patterns:
+      # FORMATTED: an f-string with at least one interpolation, except one whose only interpolation
+      # is a run of bind placeholders (`",".join("?" * len(ids))`).
+      - label: FORMATTED
+        patterns:
           # Inside its own block: next to `pattern: $SRC` these pattern-nots stop excluding.
           - patterns:
-              # At least one interpolation: `f"... WHERE x = ?"` is a plain string.
               - pattern: f"...{$X}..."
               - pattern-not: 'f"...{$S.join(''?'' * $N)}..."'
               - pattern-not: 'f"...{$S.join([''?''] * $N)}..."'
@@ -35,10 +41,18 @@ rules:
               - pattern-not: 'f"...{$S.join(''%s'' for $I in $L)}..."'
               - pattern-not: 'f"...{$S.join([''%s'' for $I in $L])}..."'
           - pattern: $SRC
+          # The whole f-string, not a piece of it: Opengrep binds $SRC to the parts inside one too.
+          - metavariable-regex:
+              metavariable: $SRC
+              regex: ^[fF][rR]?["']
           - metavariable-regex:
               metavariable: $SRC
               regex: (?is).*\b(select\s|insert\s+into|update\s.+\sset\s|delete\s+from|where\s|order\s+by|(create|alter|drop)\s+table)
-      - patterns:
+          - metavariable-regex:
+              metavariable: $SRC
+              regex: '^(?s)(?!(?:\s|\\|\+|\(|\)|[fF][rR]?(?:"(?:[^"{}\\\n]|\{\{|\}\}|\{\s*[A-Z][A-Z0-9_]*\s*\}|\{\s*(?:''[^''\n]*''|"[^"\n]*")\.join\(\s*(?:[A-Za-z_][\w.]*|[''"]\?[''"]\s*\*\s*len\(\s*[A-Za-z_][\w.]*\s*\)|\[[''"]\?[''"]\]\s*\*\s*len\(\s*[A-Za-z_][\w.]*\s*\))\s*\)\s*\})*"|''(?:[^''{}\\\n]|\{\{|\}\}|\{\s*[A-Z][A-Z0-9_]*\s*\}|\{\s*(?:''[^''\n]*''|"[^"\n]*")\.join\(\s*(?:[A-Za-z_][\w.]*|[''"]\?[''"]\s*\*\s*len\(\s*[A-Za-z_][\w.]*\s*\)|\[[''"]\?[''"]\]\s*\*\s*len\(\s*[A-Za-z_][\w.]*\s*\))\s*\)\s*\})*'')|[rRbBuU]{0,2}(?:"(?:[^"\\\n]|\\.)*"|''(?:[^''\\\n]|\\.)*'')|\.join\(\s*[A-Za-z_][\w.]*\s*\)|(?<![\w.])[A-Z][A-Z0-9_]*(?![\w.(])|\bif\s+(?:not\s+)?[A-Za-z_][\w.]*\s+else\b)+$)'
+      - label: FORMATTED
+        patterns:
           - pattern-either:
               - pattern: '"..." % $ARGS'
               - pattern: '"...".format(...)'
@@ -48,11 +62,79 @@ rules:
           - metavariable-regex:
               metavariable: $SRC
               regex: (?is).*\b(select\s|insert\s+into|update\s.+\sset\s|delete\s+from|where\s|order\s+by|(create|alter|drop)\s+table)
-    pattern-sinks:
-      - patterns:
+          - metavariable-regex:
+              metavariable: $SRC
+              regex: '^(?s)(?!(?:\s|\\|\+|\(|\)|[fF][rR]?(?:"(?:[^"{}\\\n]|\{\{|\}\}|\{\s*[A-Z][A-Z0-9_]*\s*\}|\{\s*(?:''[^''\n]*''|"[^"\n]*")\.join\(\s*(?:[A-Za-z_][\w.]*|[''"]\?[''"]\s*\*\s*len\(\s*[A-Za-z_][\w.]*\s*\)|\[[''"]\?[''"]\]\s*\*\s*len\(\s*[A-Za-z_][\w.]*\s*\))\s*\)\s*\})*"|''(?:[^''{}\\\n]|\{\{|\}\}|\{\s*[A-Z][A-Z0-9_]*\s*\}|\{\s*(?:''[^''\n]*''|"[^"\n]*")\.join\(\s*(?:[A-Za-z_][\w.]*|[''"]\?[''"]\s*\*\s*len\(\s*[A-Za-z_][\w.]*\s*\)|\[[''"]\?[''"]\]\s*\*\s*len\(\s*[A-Za-z_][\w.]*\s*\))\s*\)\s*\})*'')|[rRbBuU]{0,2}(?:"(?:[^"\\\n]|\\.)*"|''(?:[^''\\\n]|\\.)*'')|\.join\(\s*[A-Za-z_][\w.]*\s*\)|(?<![\w.])[A-Z][A-Z0-9_]*(?![\w.(])|\bif\s+(?:not\s+)?[A-Za-z_][\w.]*\s+else\b)+$)'
+      # JOINED: an f-string whose interpolations are all joins of a list (bind placeholders included).
+      - label: JOINED
+        patterns:
+          - pattern: f"...{$X}..."
+          - pattern: $SRC
+          # The whole f-string, not a piece of it: Opengrep binds $SRC to the parts inside one too.
+          - metavariable-regex:
+              metavariable: $SRC
+              regex: ^[fF][rR]?["']
+          - metavariable-regex:
+              metavariable: $SRC
+              regex: (?is).*\b(select\s|insert\s+into|update\s.+\sset\s|delete\s+from|where\s|order\s+by|(create|alter|drop)\s+table)
+          - metavariable-regex:
+              metavariable: $SRC
+              regex: '^(?s)(?=.*\.join\(\s*[A-Za-z_][\w.]*\s*\))(?:\s|\\|\+|\(|\)|[fF][rR]?(?:"(?:[^"{}\\\n]|\{\{|\}\}|\{\s*[A-Z][A-Z0-9_]*\s*\}|\{\s*(?:''[^''\n]*''|"[^"\n]*")\.join\(\s*(?:[A-Za-z_][\w.]*|[''"]\?[''"]\s*\*\s*len\(\s*[A-Za-z_][\w.]*\s*\)|\[[''"]\?[''"]\]\s*\*\s*len\(\s*[A-Za-z_][\w.]*\s*\))\s*\)\s*\})*"|''(?:[^''{}\\\n]|\{\{|\}\}|\{\s*[A-Z][A-Z0-9_]*\s*\}|\{\s*(?:''[^''\n]*''|"[^"\n]*")\.join\(\s*(?:[A-Za-z_][\w.]*|[''"]\?[''"]\s*\*\s*len\(\s*[A-Za-z_][\w.]*\s*\)|\[[''"]\?[''"]\]\s*\*\s*len\(\s*[A-Za-z_][\w.]*\s*\))\s*\)\s*\})*'')|[rRbBuU]{0,2}(?:"(?:[^"\\\n]|\\.)*"|''(?:[^''\\\n]|\\.)*'')|\.join\(\s*[A-Za-z_][\w.]*\s*\)|(?<![\w.])[A-Z][A-Z0-9_]*(?![\w.(])|\bif\s+(?:not\s+)?[A-Za-z_][\w.]*\s+else\b)+$'
+      - label: JOINED
+        patterns:
           - pattern-either:
-              - pattern: $CUR.execute($SQL, ...)
-              - pattern: $CUR.executemany($SQL, ...)
+              - pattern: '"..." % $ARGS'
+              - pattern: '"...".format(...)'
+              - pattern: '"..." + $X'
+              - pattern: '$X + "..."'
+          - pattern: $SRC
+          - metavariable-regex:
+              metavariable: $SRC
+              regex: (?is).*\b(select\s|insert\s+into|update\s.+\sset\s|delete\s+from|where\s|order\s+by|(create|alter|drop)\s+table)
+          - metavariable-regex:
+              metavariable: $SRC
+              regex: '^(?s)(?=.*\.join\(\s*[A-Za-z_][\w.]*\s*\))(?:\s|\\|\+|\(|\)|[fF][rR]?(?:"(?:[^"{}\\\n]|\{\{|\}\}|\{\s*[A-Z][A-Z0-9_]*\s*\}|\{\s*(?:''[^''\n]*''|"[^"\n]*")\.join\(\s*(?:[A-Za-z_][\w.]*|[''"]\?[''"]\s*\*\s*len\(\s*[A-Za-z_][\w.]*\s*\)|\[[''"]\?[''"]\]\s*\*\s*len\(\s*[A-Za-z_][\w.]*\s*\))\s*\)\s*\})*"|''(?:[^''{}\\\n]|\{\{|\}\}|\{\s*[A-Z][A-Z0-9_]*\s*\}|\{\s*(?:''[^''\n]*''|"[^"\n]*")\.join\(\s*(?:[A-Za-z_][\w.]*|[''"]\?[''"]\s*\*\s*len\(\s*[A-Za-z_][\w.]*\s*\)|\[[''"]\?[''"]\]\s*\*\s*len\(\s*[A-Za-z_][\w.]*\s*\))\s*\)\s*\})*'')|[rRbBuU]{0,2}(?:"(?:[^"\\\n]|\\.)*"|''(?:[^''\\\n]|\\.)*'')|\.join\(\s*[A-Za-z_][\w.]*\s*\)|(?<![\w.])[A-Z][A-Z0-9_]*(?![\w.(])|\bif\s+(?:not\s+)?[A-Za-z_][\w.]*\s+else\b)+$'
+      # FORMATTED: a fragment formatted from a variable and added to a list that is joined into SQL
+      # later (`where.append(f"{sort}=?")`). A loop over a literal tuple of column names is not a variable.
+      - label: FORMATTED
+        patterns:
+          - pattern-either:
+              - pattern-inside: $L.append($FRAG)
+              - pattern-inside: $L.insert($I, $FRAG)
+          - pattern-either:
+              - pattern: f"...{$V}..."
+              - pattern: $V + "..."
+              - pattern: '"..." + $V'
+              - pattern: '"..." % $V'
+              - pattern: '"...".format($V, ...)'
+          - pattern-not-inside: |
+              for $V, $W in (("...", $A), ...):
+                ...
+          - pattern-not-inside: |
+              for $V in ("...", ...):
+                ...
+    pattern-propagators:
+      - pattern: $L.append($X)
+        from: $X
+        to: $L
+      - pattern: $L.insert($I, $X)
+        from: $X
+        to: $L
+      - pattern: $L.extend($X)
+        from: $X
+        to: $L
+    pattern-sinks:
+      - requires: FORMATTED
+        patterns:
+          - pattern-either:
+              - pattern: $CUR.execute($SQL, $P, ...)
+              - pattern: $CUR.executemany($SQL, $P, ...)
+          - focus-metavariable: $SQL
+      - requires: FORMATTED or JOINED
+        patterns:
+          - pattern-either:
+              - pattern: $CUR.execute($SQL)
+              - pattern: $CUR.executemany($SQL)
               - pattern: $CUR.executescript($SQL, ...)
               - pattern: $MODEL.objects.raw($SQL, ...)
               - pattern: $X.query_raw($SQL, ...)

@@ -15,6 +15,10 @@
     {
       "name": "babel-traverse",
       "reason": "Babel 6 legacy name of @babel/traverse."
+    },
+    {
+      "name": "echarts",
+      "reason": "Apache ECharts, the Apache Software Foundation's charting library (since 2013); one letter from recharts by coincidence. Ranked low in npm-high-impact because apps, not packages, depend on it."
     }
   ],
   "PyPI": []

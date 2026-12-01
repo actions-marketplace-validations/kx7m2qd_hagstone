@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { gateSeverity, type Finding, type Severity } from "../src/core/finding.js";
 import { DEFAULT_IGNORES } from "../src/core/ignore.js";
 import { findToken, jsImports, npmPackageOf, pyImports } from "../src/reachability/imports.js";
-import { bunLockGraph, keysFor, npmLockGraph, pipCompileGraph, poetryDeclared, stripJsonc } from "../src/reachability/graph.js";
+import { bunLockGraph, keysFor, npmLockGraph, pipCompileGraph, pnpmLockGraph, poetryDeclared, stripJsonc } from "../src/reachability/graph.js";
 import { applyReachability, isReachabilityCandidate, scrubTooling } from "../src/reachability/index.js";
 import { pythonAstImports } from "../src/reachability/pyast.js";
 import { moduleCandidates } from "../src/reachability/pypi-modules.js";
@@ -322,6 +322,150 @@ describe("applyReachability: npm", () => {
     expect((await verdict(files, vuln("lonely", "npm", "bun.lock"))).reachability?.status).toBe("unknown"); // orphan
     expect((await verdict(files, vuln("tough", "npm", "bun.lock"))).reachability?.status).toBe("dev-only");
     expect((await verdict({ ...files, "bun.lock": "{ not json" }, vuln("lonely", "npm", "bun.lock"))).reachability?.status).toBe("unknown");
+  });
+
+  it("pnpm-lock.yaml v9 graph: importers, snapshots, peer suffixes, aliases, workspaces", async () => {
+    const pnpm = [
+      "lockfileVersion: '9.0'",
+      "",
+      "importers:",
+      "",
+      "  .:",
+      "    devDependencies:",
+      "      vitest:",
+      "        specifier: ^2",
+      "        version: 2.0.0(@types/node@20.0.0)",
+      "",
+      "  apps/web:",
+      "    dependencies:",
+      "      express:",
+      "        specifier: ^4",
+      "        version: 4.18.0",
+      "      shared:",
+      "        specifier: workspace:*",
+      "        version: link:../../packages/shared",
+      "      strip:",
+      "        specifier: npm:strip-ansi@^6",
+      "        version: strip-ansi@6.0.1",
+      "",
+      "  examples/demo:",
+      "    dependencies:",
+      "      lonely-demo:",
+      "        specifier: ^1",
+      "        version: 1.0.0",
+      "",
+      "packages:",
+      "",
+      "  express@4.18.0:",
+      "    resolution: {integrity: sha512-x}",
+      "",
+      "snapshots:",
+      "",
+      "  '@types/node@20.0.0': {}",
+      "",
+      "  express@4.18.0:",
+      "    dependencies:",
+      "      debug: 2.6.9",
+      "      qs: 6.11.0",
+      "",
+      "  debug@2.6.9:",
+      "    dependencies:",
+      "      ms: 2.0.0",
+      "",
+      "  ms@2.0.0: {}",
+      "",
+      "  qs@6.11.0: {}",
+      "",
+      "  strip-ansi@6.0.1: {}",
+      "",
+      "  lonely-demo@1.0.0: {}",
+      "",
+      "  vitest@2.0.0(@types/node@20.0.0):",
+      "    dependencies:",
+      "      '@types/node': 20.0.0",
+      "      tinypool: 1.0.0",
+      "    transitivePeerDependencies:",
+      "      - supports-color",
+      "",
+      "  tinypool@1.0.0: {}",
+      "",
+    ].join("\n");
+    const g = pnpmLockGraph(pnpm)!;
+    expect([...g.roots].sort()).toEqual(["express@4.18.0", "strip-ansi@6.0.1"]);
+    // The root's dev deps and an example workspace's deps are dev roots.
+    expect([...g.devRoots].sort()).toEqual(["lonely-demo@1.0.0", "vitest@2.0.0(@types/node@20.0.0)"]);
+    expect([...g.parents.get("ms@2.0.0")!]).toEqual(["debug@2.6.9"]);
+    expect([...g.parents.get("tinypool@1.0.0")!]).toEqual(["vitest@2.0.0(@types/node@20.0.0)"]);
+    expect(keysFor(g, "vitest", "2.0.0")).toEqual(["vitest@2.0.0(@types/node@20.0.0)"]);
+    expect(keysFor(g, "@types/node", "20.0.0")).toEqual(["@types/node@20.0.0"]);
+
+    const files = { "package.json": pkg({}), "pnpm-lock.yaml": pnpm, "apps/web/index.js": "import express from 'express'" };
+    expect((await verdict(files, vuln("ms", "npm", "pnpm-lock.yaml"))).reachability?.status).toBe("reachable");
+    const tiny = await verdict(files, vuln("tinypool", "npm", "pnpm-lock.yaml"));
+    expect(tiny.reachability?.status, tiny.reachability?.reason).toBe("dev-only");
+  });
+
+  it("pnpm-lock.yaml v6 and v5 single-project graphs", () => {
+    const v6 = [
+      "lockfileVersion: '6.0'",
+      "",
+      "dependencies:",
+      "  express:",
+      "    specifier: ^4",
+      "    version: 4.18.0",
+      "",
+      "devDependencies:",
+      "  jest:",
+      "    specifier: ^29",
+      "    version: 29.0.0",
+      "",
+      "packages:",
+      "",
+      "  /express@4.18.0:",
+      "    resolution: {integrity: sha512-x}",
+      "    dependencies:",
+      "      debug: 2.6.9",
+      "    dev: false",
+      "",
+      "  /debug@2.6.9:",
+      "    resolution: {integrity: sha512-x}",
+      "    dev: false",
+      "",
+      "  /jest@29.0.0:",
+      "    resolution: {integrity: sha512-x}",
+      "    dev: true",
+      "",
+    ].join("\n");
+    const g6 = pnpmLockGraph(v6)!;
+    expect([...g6.roots]).toEqual(["express@4.18.0"]);
+    expect([...g6.devRoots]).toEqual(["jest@29.0.0"]);
+    expect([...g6.parents.get("debug@2.6.9")!]).toEqual(["express@4.18.0"]);
+
+    const v5 = [
+      "lockfileVersion: 5.4",
+      "",
+      "specifiers:",
+      "  react-dom: ^18",
+      "",
+      "dependencies:",
+      "  react-dom: 18.2.0_react@18.2.0",
+      "",
+      "packages:",
+      "",
+      "  /react-dom/18.2.0_react@18.2.0:",
+      "    resolution: {integrity: sha512-x}",
+      "    dependencies:",
+      "      scheduler: 0.23.0",
+      "",
+      "  /scheduler/0.23.0:",
+      "    resolution: {integrity: sha512-x}",
+      "",
+    ].join("\n");
+    const g5 = pnpmLockGraph(v5)!;
+    expect([...g5.roots]).toEqual(["react-dom@18.2.0_react@18.2.0"]);
+    expect(keysFor(g5, "react-dom", "18.2.0")).toEqual(["react-dom@18.2.0_react@18.2.0"]);
+    expect([...g5.parents.get("scheduler@0.23.0")!]).toEqual(["react-dom@18.2.0_react@18.2.0"]);
+    expect(pnpmLockGraph("not a lockfile")).toBeUndefined();
   });
 
   it("yarn.lock (classic) graph", async () => {

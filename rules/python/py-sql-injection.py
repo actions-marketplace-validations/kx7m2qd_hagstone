@@ -68,3 +68,12 @@ class Report:
     async def build(self, query):
         # ok: py-sql-injection
         await self.cur.execute("SELECT %s" % self.query)
+
+
+def delete_cache_keys(request):
+    keys = request.GET.getlist("keys")
+    stmt = CacheKey.__table__.delete().where(CacheKey.cache_key.in_(keys))
+    # ok: py-sql-injection
+    db.session.execute(stmt)
+    # ruleid: py-sql-injection
+    db.session.execute(sqlalchemy.text("DELETE FROM cache_keys WHERE key = '%s'" % keys[0]))

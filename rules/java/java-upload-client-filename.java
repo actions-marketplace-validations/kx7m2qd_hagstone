@@ -77,3 +77,21 @@ public class Uploads {
     return "received " + file.getOriginalFilename();
   }
 }
+
+class ValidatedUpload {
+  // DataEase ExcelUtils: the name is validated before its extension is used.
+  void save(MultipartFile file, java.nio.file.Path directory, String uuid) throws Exception {
+    String filename = file.getOriginalFilename();
+    FileUtils.validateUploadFilename(filename);
+    String suffix = filename.substring(filename.lastIndexOf(".") + 1);
+    // ok: java-upload-client-filename
+    java.nio.file.Path target = directory.resolve(uuid + "." + suffix);
+    file.transferTo(target);
+  }
+  void saveUnchecked(MultipartFile file, java.nio.file.Path directory) throws Exception {
+    String filename = file.getOriginalFilename();
+    // ruleid: java-upload-client-filename
+    java.nio.file.Path target = directory.resolve(filename);
+    file.transferTo(target);
+  }
+}

@@ -1,7 +1,9 @@
 rules:
   - id: js-path-join-unchecked
     languages: [javascript, typescript]
-    severity: WARNING
+    # Any function parameter counts as a source, so most hits are internal helpers fed by the app's
+    # own code (Strapi: 111 in one scan). Kept for the CVEs it catches, ranked below taint findings.
+    severity: INFO
     message: >-
       A function argument is joined onto a base directory with `path.join`/`path.resolve` and the
       result is never checked to stay inside that directory. If the argument can come from a request,
@@ -13,7 +15,7 @@ rules:
       title: Path joined from a parameter without a containment check
       cwe: ["CWE-22: Improper Limitation of a Pathname to a Restricted Directory"]
       owasp: ["A01:2021 - Broken Access Control"]
-      confidence: medium
+      confidence: low
     mode: taint
     pattern-sources:
       - patterns:
@@ -63,6 +65,140 @@ rules:
               $R = path.$M(...);
               ...
               $REL = path.relative($ROOT, $R);
+          # The result goes through a containment check (`isContainedWithin(root, p)`, `isPathInside`), or
+          # the join is the base a containment helper resolves under (`joinUnder(path.join(...), ...)`). The
+          # check must be the next statement: a path used first and checked later is still reported.
+          # Names are listed: a metavariable-regex here would also apply to every match that doesn't
+          # bind the name, and drop them all.
+          - pattern-not-inside: |
+              $R = path.$M(...);
+              <... isContainedWithin(..., $R, ...) ...>;
+          - pattern-not-inside: |
+              $R = path.$M(...);
+              return <... isContainedWithin(..., $R, ...) ...>;
+          - pattern-not-inside: |
+              $R = path.$M(...);
+              if (<... isContainedWithin(..., $R, ...) ...>) $S;
+          - pattern-not-inside: |
+              $R = path.$M(...);
+              <... isPathInside(..., $R, ...) ...>;
+          - pattern-not-inside: |
+              $R = path.$M(...);
+              return <... isPathInside(..., $R, ...) ...>;
+          - pattern-not-inside: |
+              $R = path.$M(...);
+              if (<... isPathInside(..., $R, ...) ...>) $S;
+          - pattern-not-inside: |
+              $R = path.$M(...);
+              <... pathIsInside(..., $R, ...) ...>;
+          - pattern-not-inside: |
+              $R = path.$M(...);
+              return <... pathIsInside(..., $R, ...) ...>;
+          - pattern-not-inside: |
+              $R = path.$M(...);
+              if (<... pathIsInside(..., $R, ...) ...>) $S;
+          - pattern-not-inside: |
+              $R = path.$M(...);
+              <... isPathWithin(..., $R, ...) ...>;
+          - pattern-not-inside: |
+              $R = path.$M(...);
+              return <... isPathWithin(..., $R, ...) ...>;
+          - pattern-not-inside: |
+              $R = path.$M(...);
+              if (<... isPathWithin(..., $R, ...) ...>) $S;
+          - pattern-not-inside: |
+              $R = path.$M(...);
+              <... isInside(..., $R, ...) ...>;
+          - pattern-not-inside: |
+              $R = path.$M(...);
+              return <... isInside(..., $R, ...) ...>;
+          - pattern-not-inside: |
+              $R = path.$M(...);
+              if (<... isInside(..., $R, ...) ...>) $S;
+          - pattern-not-inside: |
+              $R = path.$M(...);
+              <... isWithin(..., $R, ...) ...>;
+          - pattern-not-inside: |
+              $R = path.$M(...);
+              return <... isWithin(..., $R, ...) ...>;
+          - pattern-not-inside: |
+              $R = path.$M(...);
+              if (<... isWithin(..., $R, ...) ...>) $S;
+          - pattern-not-inside: |
+              $R = path.$M(...);
+              <... isSubPath(..., $R, ...) ...>;
+          - pattern-not-inside: |
+              $R = path.$M(...);
+              return <... isSubPath(..., $R, ...) ...>;
+          - pattern-not-inside: |
+              $R = path.$M(...);
+              if (<... isSubPath(..., $R, ...) ...>) $S;
+          - pattern-not-inside: |
+              $R = path.$M(...);
+              <... isSubdirectory(..., $R, ...) ...>;
+          - pattern-not-inside: |
+              $R = path.$M(...);
+              return <... isSubdirectory(..., $R, ...) ...>;
+          - pattern-not-inside: |
+              $R = path.$M(...);
+              if (<... isSubdirectory(..., $R, ...) ...>) $S;
+          - pattern-not-inside: |
+              $R = path.$M(...);
+              <... isSubdir(..., $R, ...) ...>;
+          - pattern-not-inside: |
+              $R = path.$M(...);
+              return <... isSubdir(..., $R, ...) ...>;
+          - pattern-not-inside: |
+              $R = path.$M(...);
+              if (<... isSubdir(..., $R, ...) ...>) $S;
+          - pattern-not-inside: |
+              $R = path.$M(...);
+              <... assertPathInside(..., $R, ...) ...>;
+          - pattern-not-inside: |
+              $R = path.$M(...);
+              return <... assertPathInside(..., $R, ...) ...>;
+          - pattern-not-inside: |
+              $R = path.$M(...);
+              if (<... assertPathInside(..., $R, ...) ...>) $S;
+          - pattern-not-inside: |
+              $R = path.$M(...);
+              <... assertInside(..., $R, ...) ...>;
+          - pattern-not-inside: |
+              $R = path.$M(...);
+              return <... assertInside(..., $R, ...) ...>;
+          - pattern-not-inside: |
+              $R = path.$M(...);
+              if (<... assertInside(..., $R, ...) ...>) $S;
+          - pattern-not-inside: |
+              $R = path.$M(...);
+              <... ensureInside(..., $R, ...) ...>;
+          - pattern-not-inside: |
+              $R = path.$M(...);
+              return <... ensureInside(..., $R, ...) ...>;
+          - pattern-not-inside: |
+              $R = path.$M(...);
+              if (<... ensureInside(..., $R, ...) ...>) $S;
+          - pattern-not-inside: |
+              $R = path.$M(...);
+              <... ensureWithin(..., $R, ...) ...>;
+          - pattern-not-inside: |
+              $R = path.$M(...);
+              return <... ensureWithin(..., $R, ...) ...>;
+          - pattern-not-inside: |
+              $R = path.$M(...);
+              if (<... ensureWithin(..., $R, ...) ...>) $S;
+          - pattern-not-inside: joinUnder(..., path.$M(...), ...)
+          - pattern-not-inside: $O.joinUnder(..., path.$M(...), ...)
+          - pattern-not-inside: safeJoin(..., path.$M(...), ...)
+          - pattern-not-inside: $O.safeJoin(..., path.$M(...), ...)
+          - pattern-not-inside: resolveUnder(..., path.$M(...), ...)
+          - pattern-not-inside: $O.resolveUnder(..., path.$M(...), ...)
+          - pattern-not-inside: resolveWithin(..., path.$M(...), ...)
+          - pattern-not-inside: $O.resolveWithin(..., path.$M(...), ...)
+          - pattern-not-inside: joinSafe(..., path.$M(...), ...)
+          - pattern-not-inside: $O.joinSafe(..., path.$M(...), ...)
+          - pattern-not-inside: safeResolve(..., path.$M(...), ...)
+          - pattern-not-inside: $O.safeResolve(..., path.$M(...), ...)
           # An allowlist check on the value before it is joined (`if (!ID.test(id)) return;`).
           - pattern-not-inside: |
               if (!$RE.test(...)) $S;

@@ -21,12 +21,23 @@ rules:
               - pattern-inside: function ($REQ, $RES, ...) {...}
               - pattern-inside: function $F($REQ, $RES, ...) {...}
               - pattern-inside: ($REQ, $RES, ...) => {...}
+          # Named like a request: `(modal, data) => modal.body` is a dialog, not a handler.
+          - metavariable-regex:
+              metavariable: $REQ
+              regex: (?i)^_*(req|request|r|httpreq|httprequest|incomingrequest|event)$
           - pattern-either:
               - pattern: $REQ.query
               - pattern: $REQ.body
               - pattern: $REQ.params
               - pattern: $REQ.headers
               - pattern: $REQ.cookies
+          # A function that merely has two parameters isn't a handler: `entityManager.query(sql)` is a call, and
+          # Express request fields are never called.
+          - pattern-not-inside: $REQ.query(...)
+          - pattern-not-inside: $REQ.body(...)
+          - pattern-not-inside: $REQ.params(...)
+          - pattern-not-inside: $REQ.headers(...)
+          - pattern-not-inside: $REQ.cookies(...)
       # Opengrep drops taint through destructuring in for-of heads
       # (`for (const [k, v] of Object.entries(req.body))`), so the loop variables are sources.
       - patterns:
@@ -34,6 +45,10 @@ rules:
               - pattern-inside: function ($REQ, $RES, ...) {...}
               - pattern-inside: function $F($REQ, $RES, ...) {...}
               - pattern-inside: ($REQ, $RES, ...) => {...}
+          # Named like a request: `(modal, data) => modal.body` is a dialog, not a handler.
+          - metavariable-regex:
+              metavariable: $REQ
+              regex: (?i)^_*(req|request|r|httpreq|httprequest|incomingrequest|event)$
           - pattern-either:
               - pattern-inside: |
                   for (const [$K, $V] of <... $REQ.$P ...>) {...}

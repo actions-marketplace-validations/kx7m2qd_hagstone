@@ -23,6 +23,29 @@ const RLO = String.fromCharCode(0x202e);
 const FAKE_TOKEN = ["ghp", "_", "R4nd0mT0k3nV4lu3ThatIsLong1234567890"].join("");
 
 describe("terminal output", () => {
+  it("never says a bare \"No findings.\" when an engine failed", () => {
+    const base = { root: "/r", ignores: [], warnings: ["opengrep failed: it wrote no report"], findings: [] };
+    const failed = toText({ ...base, engines: [{ engine: "opengrep", ok: false, findings: 0, ms: 1 }, { engine: "gitleaks", ok: true, findings: 0, ms: 1 }] }, { color: false });
+    expect(failed).toContain("Scan incomplete: opengrep (your code) failed");
+    expect(failed).toContain("No findings from the checks that ran.");
+    expect(failed).not.toMatch(/^No findings\.$/m);
+    const clean = toText({ ...base, warnings: [], engines: [{ engine: "opengrep", ok: true, findings: 0, ms: 1 }] }, { color: false });
+    expect(clean).toMatch(/^No findings\.$/m);
+    expect(clean).not.toContain("Scan incomplete");
+  });
+
+  it("says up front when an engine only partly checked some files, and never calls that clean", () => {
+    const base = { root: "/r", ignores: [], warnings: [], findings: [] };
+    const out = toText(
+      { ...base, engines: [{ engine: "opengrep", ok: true, findings: 0, ms: 1, partial: ["app/server/handlers.py", "app/routes.py"] }] },
+      { color: false },
+    );
+    expect(out).toContain("Partly checked: opengrep ran out of time on 2 files, so not every check ran on them: app/server/handlers.py, app/routes.py");
+    expect(out).toContain("No findings from the checks that ran.");
+    expect(out).not.toMatch(/^No findings\.$/m);
+    expect(out).toContain("(2 partly checked)");
+  });
+
   it("strips escape sequences and bidi controls", () => {
     const hostile = `exec("ls ${ESC}]52;c;ZXZpbA==${BEL}${ESC}[2J" ${RLO}x)`;
     const out = sanitizeForTerminal(hostile);
@@ -226,5 +249,34 @@ describe("ignore file override (CI uses the base branch's copy)", () => {
     expect(base).toContain("docs/");
     expect(base).not.toContain("src/");
     expect(await loadIgnorePatterns(dir, join(dir, "missing"))).not.toContain("src/");
+  });
+});
+
+describe("engine platforms", () => {
+  it("maps the machines we ship engines for, and nothing else", async () => {
+    const { currentPlatform } = await import("../src/engines/manifest.js");
+    for (const p of ["darwin-arm64", "darwin-x64", "linux-x64", "linux-arm64", "win32-x64"]) expect(currentPlatform(p)).toBe(p);
+    for (const p of ["win32-arm64", "linux-ia32", "freebsd-x64"]) expect(currentPlatform(p)).toBeUndefined();
+  });
+
+  it("names the binary with .exe on Windows only", async () => {
+    const { binaryName } = await import("../src/engines/manifest.js");
+    expect(binaryName({ binary: "gitleaks" }, "win32")).toBe("gitleaks.exe");
+    expect(binaryName({ binary: "gitleaks" }, "linux")).toBe("gitleaks");
+  });
+
+  it("pins every engine for every platform, with the binary's own hash for archives", async () => {
+    const { ENGINES, PLATFORMS } = await import("../src/engines/manifest.js");
+    for (const [name, spec] of Object.entries(ENGINES)) {
+      for (const p of PLATFORMS) {
+        const a = spec.artifacts[p];
+        expect(a, `${name} ${p}`).toBeDefined();
+        expect(a!.sha256).toMatch(/^[0-9a-f]{64}$/);
+        expect(a!.url).toMatch(new RegExp(`^https://github\\.com/[\\w.-]+/[\\w.-]+/releases/download/v?${spec.version.replace(/\./g, "\\.")}/`));
+        if (a!.archive) expect(a!.archive.sha256).toMatch(/^[0-9a-f]{64}$/);
+        // Windows archives are zips holding an .exe; elsewhere tarballs.
+        if (a!.archive) expect(a!.archive.type).toBe(p.startsWith("win32") ? "zip" : "tar.gz");
+      }
+    }
   });
 });

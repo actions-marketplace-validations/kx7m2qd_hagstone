@@ -30,6 +30,34 @@ jobs:
       - run: npm run bench
       - run: npm run build
 
+  # Every platform the engines are pinned for (src/engines/manifest.ts PLATFORMS): install the pinned
+  # engines (hash-checked), run the tests, and scan the bench apps. A failed engine exits 2 and fails
+  # the job, so "installs but can't run" shows up here, not at a customer.
+  platforms:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-24.04-arm, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund --ignore-scripts
+      - run: npm run dev -- engines install
+      - run: npm run dev -- engines status
+      - run: npm test
+      - run: npm run test:rules
+      - name: Scan the bench apps with every engine
+        run: npm run dev -- scan bench/cases --fail-on none --format json --output scan.json
+
   # OWASP Benchmark score gates (bench/owasp-thresholds*.json). The suites are GPL, so they are
   # downloaded at a pinned commit and verified by SHA-256 (bench/owasp.ts), never vendored.
   owasp:

@@ -64,3 +64,59 @@ public class Files1 {
     new FileOutputStream(BASE + java.util.UUID.randomUUID() + "." + ext).close();
   }
 }
+
+class UploadUtils {
+    static String getFileName(String name) {
+        int pos = Math.max(name.lastIndexOf('/'), name.lastIndexOf('\\'));
+        return pos == -1 ? name : name.substring(pos + 1);
+    }
+
+    String saveChecked(javax.servlet.http.HttpServletRequest req, byte[] data) throws Exception {
+        String bizPath = req.getParameter("biz");
+        java.nio.file.Path root = java.nio.file.Paths.get("/srv/upload").toAbsolutePath().normalize();
+        // ok: java-path-traversal
+        java.nio.file.Path targetDir = root.resolve(bizPath).toAbsolutePath().normalize();
+        if (!targetDir.startsWith(root)) {
+            throw new SecurityException("outside the upload directory");
+        }
+        File dir = targetDir.toFile();
+        String orgName = UploadUtils.getFileName(req.getParameter("name"));
+        // ok: java-path-traversal
+        File out = new File(dir.getPath() + File.separator + orgName);
+        return out.getPath();
+    }
+
+    String saveLogged(javax.servlet.http.HttpServletRequest req) throws Exception {
+        String bizPath = req.getParameter("biz");
+        File file = new File("/srv/upload", "x").getCanonicalFile();
+        if (!file.getCanonicalPath().startsWith("/srv/upload")) {
+            System.out.println("suspicious");
+        }
+        // ruleid: java-path-traversal
+        return new File("/srv/upload/" + bizPath).getPath();
+    }
+}
+
+class DataEaseUpload {
+  // DataEase FileUtils: validated name, canonical containment check that rejects through a helper.
+  String upload(org.springframework.web.multipart.MultipartFile file, String filePath) throws Exception {
+    String originalFilename = file.getOriginalFilename();
+    validateUploadFilename(originalFilename);
+    File baseDir = new File(filePath).getCanonicalFile();
+    // ok: java-path-traversal
+    File dest = new File(baseDir, originalFilename).getCanonicalFile();
+    return dest.getPath();
+  }
+  @org.springframework.web.bind.annotation.PostMapping("/u2")
+  String upload2(@org.springframework.web.bind.annotation.RequestParam String name, String filePath) throws Exception {
+    File baseDir = new File(filePath).getCanonicalFile();
+    File dest = new File(baseDir, name).getCanonicalFile();
+    if (!dest.toPath().startsWith(baseDir.toPath())) {
+      DEException.throwException("invalid file name");
+    }
+    // ok: java-path-traversal
+    java.io.OutputStream out = new java.io.FileOutputStream(dest);
+    return name;
+  }
+  static void validateUploadFilename(String n) {}
+}

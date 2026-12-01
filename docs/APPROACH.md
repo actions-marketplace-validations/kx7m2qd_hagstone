@@ -222,6 +222,16 @@ check, in all three languages; coverage 51/51 (rules, tests, bench cases, real-p
   common framework mistakes are caught (unprotected routes, `permitAll`, lookups by a request id with
   no ownership check). Measured by `npm run coverage:cwe`; 2026-11-25: 21/51, after batch 1: 27/51, after batches 2-3: **51/51**. Estimated 40-60 new
   rules (~100-110 total). Go, PHP and others come after launch.
+- **Coverage goal 2 (agreed 2026-12-01), after the real-project false-positive tuning:**
+  - CWE: the union of the official CWE Top 25 lists 2019-2025 (MITRE archives, fetched, not recalled),
+    minus memory-safety entries, in each launch language. Same "covered" bar as above. Known gaps from
+    the rule tags today: CWE-287 (improper authentication, only implied by 306), CWE-798 (hard-coded
+    credentials in code, 1 rule), CWE-522 (insufficiently protected credentials), CWE-276 (incorrect
+    default permissions).
+  - OWASP: Top 10 2021 and 2025, and the API Security Top 10, as a coverage report by category
+    (rules already carry `metadata.owasp`). Auditors and banks ask for OWASP more often than CWE years.
+  - `npm run coverage:cwe` grows a second table for each, so gaps are measured, not guessed.
+  - New rules only after the corpus false-positive rate is down: rules on a noisy base add noise.
 - Cross-file taint: Java has our own summary layer (`java-xfile.ts`); JS/TS and Python got the same
   design on 2026-11-30 (`dyn-xfile.ts`): calls are tied to their definition through the caller's
   import of the defining module, since there are no static types. Recall check on vulnerable apps:

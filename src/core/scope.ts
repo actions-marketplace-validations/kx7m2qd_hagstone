@@ -5,11 +5,12 @@
  */
 export type PathScope = "prod" | "test" | "example" | "tooling";
 
-/** Directory names that hold tests or test data (`test/`, `__tests__/`, `e2e/`, `integration-tests/`). */
-const TEST_DIR = /^(?:__)?(?:tests?|specs?|testing|e2e|fixtures?|mocks?|testdata|test[-_]data)(?:__)?$|[-_](?:tests?|e2e|specs?)$/i;
+/** Directory names that hold tests or test data, including seed data for development databases (`seed/`, `seeders/`) (`test/`, `__tests__/`, `e2e/`, `integration-tests/`, `tests-next/`, `backend-test-utils/`). */
+const TEST_DIR =
+  /^(?:__)?(?:tests?|specs?|testing|e2e|fixtures?|mocks?(?:[-_]?(?:data|responses?|server|api))?|testdata|test[-_]data)(?:__)?$|[-_](?:tests?|e2e|specs?)$|^(?:tests?|e2e)[-_][a-z0-9]+$|[-_]test[-_](?:utils?|helpers?|support)$|^(?:seeds?|seeders?|seed[-_]data)$/i;
 /** Test files outside a test directory. */
 const TEST_FILE =
-  /\.(?:test|spec|e2e|cy|stories|story)\.[cm]?[jt]sx?$|^test_.*\.py$|_test\.py$|^conftest\.py$|^tests?\.py$|^(?:setup-?tests?|tests?-?setup|(?:jest|vitest|karma)[.-]setup)\.[cm]?[jt]sx?$/i;
+  /\.(?:test|spec|e2e|cy|stories|story)\.[cm]?[jt]sx?$|^test_.*\.py$|_test\.py$|^conftest\.py$|^tests?\.py$|^(?:dummy|fake)[-_][\w-]*\.(?:py|[cm]?[jt]s)$|^(?:setup-?tests?|tests?-?setup|(?:jest|vitest|karma)[.-]setup)\.[cm]?[jt]sx?$/i;
 /** JVM test classes by naming convention (`UserServiceTest`, `OrderIT`, `TestUtils`). Case-sensitive, so `Contest.java` isn't one. */
 const JVM_TEST_FILE = /[a-z0-9](?:Test|Tests|TestCase|IT|ITCase)\.(?:java|kt)$|^Test[A-Z]\w*\.(?:java|kt)$/;
 const EXAMPLE_DIR = /^(?:examples?|samples?|demos?|playground)$/i;

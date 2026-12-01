@@ -28,6 +28,7 @@ import {
   uvLockGraph,
   yarnLockGraph,
   bunLockGraph,
+  pnpmLockGraph,
   stripJsonc,
   type DeclaredDeps,
   type DepGraph,
@@ -57,7 +58,7 @@ const TOOLING =
   /^(?:Dockerfile.*|Containerfile|Procfile|Makefile|Justfile|package\.json|pyproject\.toml|setup\.cfg|tox\.ini|pytest\.ini|\.pre-commit-config\.ya?ml|.*\.(?:sh|bash|ya?ml|toml|ini|cfg|conf)|\.[\w-]+rc(?:\.(?:json|ya?ml|[cm]?js))?|.*\.config\.[cm]?[jt]s)$/;
 const NOT_TOOLING = /^(?:pnpm-lock\.yaml|yarn\.lock|bun\.lock|poetry\.lock|uv\.lock|Pipfile\.lock)$/;
 /** Manifests and lockfiles whose graph and declarations reachability reads. */
-const MANIFEST = /^(?:package\.json|package-lock\.json|yarn\.lock|bun\.lock|pyproject\.toml|poetry\.lock|uv\.lock)$/;
+const MANIFEST = /^(?:package\.json|package-lock\.json|yarn\.lock|bun\.lock|pnpm-lock\.yaml|pyproject\.toml|poetry\.lock|uv\.lock)$/;
 const REQUIREMENTS = /^requirements.*\.txt$|^(?:dev|test)-requirements.*\.txt$/;
 /** Requirements files for tooling, not the running app. */
 const DEV_REQUIREMENTS = /^requirements[-_.]?(?:dev|test|tests|lint|docs|ci|build)\b.*\.txt$|^(?:dev|test)-requirements.*\.txt$/;
@@ -451,6 +452,7 @@ function graphFor(p: Project, ecosystem: "npm" | "PyPI", file: string): DepGraph
     "package-lock.json": () => (m.has("package-lock.json") ? npmLockGraph(m.get("package-lock.json")!, p.npmDeclared) : undefined),
     "yarn.lock": () => (m.has("yarn.lock") ? yarnLockGraph(m.get("yarn.lock")!, p.npmDeclared) : undefined),
     "bun.lock": () => (m.has("bun.lock") ? bunLockGraph(m.get("bun.lock")!) : undefined),
+    "pnpm-lock.yaml": () => (m.has("pnpm-lock.yaml") ? pnpmLockGraph(m.get("pnpm-lock.yaml")!) : undefined),
   };
   const reqs = () =>
     pipCompileGraph([...m.entries()].filter(([n]) => REQUIREMENTS.test(n)).map(([n, text]) => ({ text, dev: DEV_REQUIREMENTS.test(n) })));
@@ -526,9 +528,7 @@ function npmEco(p: Project, file: string): Eco {
     declared: p.npmDeclared && { prod: new Set(p.npmDeclared.prod.keys()), dev: new Set(p.npmDeclared.dev.keys()) },
     norm: (n) => n,
     noGraph:
-      file === "pnpm-lock.yaml"
-        ? "Hagstone can't read pnpm-lock.yaml's dependency graph yet"
-        : `Hagstone couldn't read a dependency graph from ${file}`,
+      `Hagstone couldn't read a dependency graph from ${file}`,
   };
 }
 
@@ -746,7 +746,7 @@ function verdict(p: Project, eco: Eco, g: DepGraph | undefined, rawName: string,
 /** Findings reachability applies to: known-vulnerable npm/PyPI versions. Malicious packages are excluded: their install scripts run whether or not anything imports them. */
 export function isReachabilityCandidate(f: Finding): boolean {
   const eco = f.dependency?.ecosystem;
-  return f.engine === "osv-scanner" && f.ruleId !== "pkg-known-malicious" && (eco === "npm" || eco === "PyPI");
+  return f.engine === "osv-scanner" && f.ruleId !== "pkg-known-malicious" && f.ruleId !== "pkg-malicious-name-collision" && (eco === "npm" || eco === "PyPI");
 }
 
 /**

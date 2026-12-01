@@ -3,6 +3,8 @@ import { join, relative, resolve, sep } from "node:path";
 import { applyBaseline, BASELINE_FILE, defaultBaselinePath, loadBaseline, today, type BaselineSummary } from "./core/baseline.js";
 import { dedupe, sortFindings, type EngineName, type Finding } from "./core/finding.js";
 import { DEFAULT_IGNORES, gitIgnoredPatterns, isIgnored, loadIgnorePatterns } from "./core/ignore.js";
+import { applyContext } from "./core/context.js";
+import { applyGuards, applyPurpose } from "./core/guards.js";
 import { pathScope } from "./core/scope.js";
 import { runGitleaks } from "./engines/gitleaks.js";
 import { runImageScan } from "./engines/grype.js";
@@ -62,6 +64,10 @@ export interface EngineStatus {
   findings: number;
   ms: number;
   error?: string;
+  /** Files this engine only partly checked (see EngineOutput.partial). */
+  partial?: string[];
+  /** What this engine saw but could not check (see EngineOutput.unchecked). */
+  unchecked?: string[];
 }
 
 export interface ScanResult {
@@ -99,7 +105,7 @@ export function hiddenByScope(f: Finding): boolean {
   if (!f.scope) return false;
   if (f.category === "code" || f.category === "iac" || f.category === "license") return true;
   if (f.category === "secret") return FIXTURE_PRONE_SECRETS.has(f.ruleId);
-  return f.category === "dependency" && f.engine === "osv-scanner" && f.ruleId !== "pkg-known-malicious";
+  return f.category === "dependency" && f.engine === "osv-scanner" && f.ruleId !== "pkg-known-malicious" && f.ruleId !== "pkg-malicious-name-collision";
 }
 
 /**
@@ -180,7 +186,9 @@ export async function scan(target: string, opts: ScanOptions = {}): Promise<Scan
     hiddenGitignored += notIgnored.length - kept.length;
     findings.push(...kept);
     warnings.push(...o.out.warnings);
-    statuses.push({ engine: o.engine, ok: true, findings: kept.length, ms: o.ms });
+    statuses.push({ engine: o.engine, ok: true, findings: kept.length, ms: o.ms, ...(o.out.partial?.length ? { partial: o.out.partial } : {}),
+      ...(o.out.unchecked?.length ? { unchecked: o.out.unchecked } : {}),
+    });
   }
 
   let kept = dedupe(findings);
@@ -188,6 +196,9 @@ export async function scan(target: string, opts: ScanOptions = {}): Promise<Scan
     const where = pathScope(f.location.path);
     if (where !== "prod") f.scope = where;
   }
+  applyContext(kept);
+  await applyGuards(kept, root);
+  await applyPurpose(kept, root);
   const visible = opts.includeTests ? kept : kept.filter((f) => !hiddenByScope(f));
   const hiddenScope = opts.includeTests ? [] : kept.filter((f) => hiddenByScope(f));
   const hiddenInTests = hiddenScope.length;

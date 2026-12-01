@@ -1,0 +1,255 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { Finding } from "../src/core/finding.js";
+import { applyGuards } from "../src/core/guards.js";
+
+const finding = (ruleId: string, path: string, line: number, snippet: string): Finding => ({
+  id: `${ruleId}:${path}:${line}`,
+  engine: "opengrep",
+  category: "code",
+  ruleId,
+  title: ruleId,
+  message: "",
+  severity: "medium",
+  location: { path, startLine: line, snippet },
+  cwe: [],
+  owasp: [],
+});
+
+describe("checks before a redirect, file path or URL use", () => {
+  let root: string;
+  beforeAll(async () => {
+    root = await mkdtemp(join(tmpdir(), "hagstone-guards-"));
+    await writeFile(
+      join(root, "views.py"),
+      `def login_done(request):
+    redirect_url = request.GET.get("next")
+    if redirect_url and _allow_redirect(redirect_url):
+        return redirect(redirect_url)
+
+
+def signup(request):
+    form = SignupForm(request.POST)
+    if not form.is_valid():
+        return HttpResponseBadRequest()
+    nxt = request.GET.get("next")
+    return redirect(nxt)
+
+
+def pushover(request):
+    subscription_url = (
+        settings.PUSHOVER_SUBSCRIPTION_URL
+        + "?"
+        + urlencode({"success": request.GET.get("s")})
+    )
+    return redirect(subscription_url)
+
+
+def relative(request):
+    return redirect("/" + request.GET.get("next"))
+`,
+    );
+    await writeFile(
+      join(root, "Download.java"),
+      `class Download {
+    public void fileDownload(String fileName, HttpServletResponse response) throws Exception {
+        if (!FileUtils.checkAllowDownload(fileName)) {
+            throw new Exception("not allowed");
+        }
+        String filePath = RuoYiConfig.getDownloadPath() + fileName;
+        FileUtils.writeBytes(filePath, response.getOutputStream());
+    }
+}
+`,
+    );
+  });
+  afterAll(() => rm(root, { recursive: true, force: true }));
+
+  it("lowers a use inside an allowlist check, quoting the check", async () => {
+    const f = finding("py-open-redirect", "views.py", 4, "return redirect(redirect_url)");
+    await applyGuards([f], root);
+    expect(f.severity).toBe("low");
+    expect(f.lowered?.originalSeverity).toBe("medium");
+    expect(f.lowered?.reason).toContain("_allow_redirect(redirect_url)");
+  });
+
+  it("keeps a redirect after a form check that says nothing about the target", async () => {
+    const f = finding("py-open-redirect", "views.py", 12, "return redirect(nxt)");
+    await applyGuards([f], root);
+    expect(f.severity).toBe("medium");
+    expect(f.lowered).toBeUndefined();
+  });
+
+  it("lowers a redirect to a fixed address with request data only in the query", async () => {
+    const f = finding("py-open-redirect", "views.py", 21, "return redirect(subscription_url)");
+    await applyGuards([f], root);
+    expect(f.lowered?.reason).toContain("settings.PUSHOVER_SUBSCRIPTION_URL");
+  });
+
+  it("keeps a bare leading slash: `//evil.com` is another site", async () => {
+    const f = finding("py-open-redirect", "views.py", 25, 'return redirect("/" + request.GET.get("next"))');
+    await applyGuards([f], root);
+    expect(f.lowered).toBeUndefined();
+  });
+
+  it("follows the value back through the variable it was built from", async () => {
+    const f = finding("java-path-traversal", "Download.java", 7, "FileUtils.writeBytes(filePath, response.getOutputStream());");
+    await applyGuards([f], root);
+    expect(f.lowered?.reason).toContain("checkAllowDownload(fileName)");
+  });
+
+  it("leaves other rules alone", async () => {
+    const f = finding("py-sql-injection", "views.py", 4, "return redirect(redirect_url)");
+    await applyGuards([f], root);
+    expect(f.lowered).toBeUndefined();
+  });
+});
+
+describe("weak hash and weak random, by what the value is for", () => {
+  let root: string;
+  beforeAll(async () => {
+    root = await mkdtemp(join(tmpdir(), "hagstone-purpose-"));
+    await writeFile(
+      join(root, "digest.ts"),
+      `export function digestHeader(username: string, realm: string, password: string, nonce: string) {
+  const ha1 = md5(\`\${username}:\${realm}:\${password}\`);
+  const ha2 = md5(\`GET:/\`);
+  return md5(\`\${ha1}:\${nonce}:\${ha2}\`);
+}
+
+export function storePassword(password: string) {
+  return md5(password);
+}
+
+export function cacheKey(url: string) {
+  return createHash("md5").update(url).digest("hex");
+}
+`,
+    );
+  });
+  afterAll(() => rm(root, { recursive: true, force: true }));
+
+  it("lowers MD5 that HTTP Digest authentication requires, and keeps it for passwords", async () => {
+    const { applyPurpose } = await import("../src/core/guards.js");
+    const digest = finding("js-weak-hash", "digest.ts", 4, "return md5(...)");
+    const password = finding("js-weak-hash", "digest.ts", 8, "return md5(password);");
+    const cache = finding("js-weak-hash", "digest.ts", 12, 'return createHash("md5").update(url).digest("hex");');
+    await applyPurpose([digest, password, cache], root);
+    expect(digest.lowered?.reason).toMatch(/Digest authentication/);
+    expect(password.lowered).toBeUndefined();
+    expect(cache.lowered?.reason).toMatch(/identifier/);
+  });
+});
+
+describe("guard shapes from real projects", () => {
+  let root: string;
+  beforeAll(async () => {
+    root = await mkdtemp(join(tmpdir(), "hagstone-guards2-"));
+    await writeFile(
+      join(root, "auth.py"),
+      `def login():
+    user = check()
+    if request.args.get("next") and validators.is_safe_url(
+        request.args.get("next")
+    ):
+        return redirect(request.args.get("next"))
+
+
+def login_unchecked():
+    if request.args.get("next"):
+        return redirect(request.args.get("next"))
+
+
+def start(request):
+    url = reverse(
+        "cfp:event.submit",
+        kwargs={"event": request.event.slug},
+    )
+    if request.GET:
+        url += f"?{request.GET.urlencode()}"
+    return redirect(url)
+
+
+def start_bad(request):
+    url = reverse("home")
+    url += request.GET.get("next")
+    return redirect(url)
+
+
+def redirect_view(request):
+    signer = signing.Signer(salt="safe-redirect")
+    try:
+        url = signer.unsign(request.GET.get("url", ""))
+    except signing.BadSignature:
+        return HttpResponseBadRequest("Invalid parameter")
+    return HttpResponseRedirect(url)
+`,
+    );
+    await writeFile(
+      join(root, "Upload.java"),
+      `class Upload {
+    private Path createUploadDirectory(String requestedPath) throws IOException {
+        String value = requestedPath == null ? "" : requestedPath.replace('\\\\', '/');
+        if (value.startsWith("/") || value.indexOf(':') >= 0) {
+            throw new SecurityException("Absolute paths are not allowed");
+        }
+        Path relative = Paths.get(value);
+        return relative;
+    }
+
+    private Path logged(String requestedPath) {
+        if (requestedPath.contains("..")) {
+            log.warn("odd path");
+        }
+        return Paths.get(requestedPath);
+    }
+}
+`,
+    );
+  });
+  afterAll(() => rm(root, { recursive: true, force: true }));
+
+  it("matches a check and a use that read the same request value inline, over a multi-line condition", async () => {
+    const f = finding("py-open-redirect", "auth.py", 6, 'return redirect(request.args.get("next"))');
+    await applyGuards([f], root);
+    expect(f.lowered?.reason).toContain("is_safe_url");
+  });
+
+  it("keeps an inline read that is only tested for presence", async () => {
+    const f = finding("py-open-redirect", "auth.py", 11, 'return redirect(request.args.get("next"))');
+    await applyGuards([f], root);
+    expect(f.lowered).toBeUndefined();
+  });
+
+  it("treats `url = reverse(...)` then only `url += \"?...\"` as a fixed address", async () => {
+    const f = finding("py-open-redirect", "auth.py", 21, "return redirect(url)");
+    await applyGuards([f], root);
+    expect(f.lowered?.reason).toContain("reverse(");
+  });
+
+  it("keeps `url += request data` without a `?`: the request picks the path", async () => {
+    const f = finding("py-open-redirect", "auth.py", 27, "return redirect(url)");
+    await applyGuards([f], root);
+    expect(f.lowered).toBeUndefined();
+  });
+
+  it("lowers a value that comes out of a signature check", async () => {
+    const f = finding("py-open-redirect", "auth.py", 36, "return HttpResponseRedirect(url)");
+    await applyGuards([f], root);
+    expect(f.lowered?.reason).toContain("signer.unsign");
+  });
+
+  it("lowers a path after `if (bad shape) throw`", async () => {
+    const f = finding("java-path-traversal", "Upload.java", 7, "Path relative = Paths.get(value);");
+    await applyGuards([f], root);
+    expect(f.lowered?.reason).toContain('value.startsWith("/")');
+  });
+
+  it("keeps a traversal test that only logs", async () => {
+    const f = finding("java-path-traversal", "Upload.java", 15, "return Paths.get(requestedPath);");
+    await applyGuards([f], root);
+    expect(f.lowered).toBeUndefined();
+  });
+});

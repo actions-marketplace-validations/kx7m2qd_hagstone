@@ -48,7 +48,10 @@ scanning** (annotated on changed lines in the PR), and a findings table in the r
 Outputs: `exit-code` (0 clean, 1 findings at/above `fail-on`, 2 scan error) and `sarif-file`.
 
 ## Notes
-- Linux x64 runners only for now (the pinned engine binaries are linux-x64 and darwin-arm64).
+- The Action is tested on Linux x64 runners. The engines themselves are pinned for Linux (x64, ARM64),
+  macOS (Apple silicon, Intel) and Windows x64, and CI scans on each, so the `hagstone` CLI runs in
+  other CI systems and on Windows build agents; the Action's own bash steps are not yet tested on
+  Windows or macOS runners.
 - Engine binaries are cached between runs and re-checked against their pinned SHA-256 every run.
 - Paths in `.hagstoneignore` at the scan root are skipped. On pull requests the **base branch's**
   `.hagstoneignore` is used, so a PR can't exclude the code it adds; a PR that edits it gets a warning,

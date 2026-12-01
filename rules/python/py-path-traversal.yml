@@ -51,6 +51,14 @@ rules:
       - pattern: os.path.basename(...)
       - pattern: werkzeug.utils.secure_filename(...)
       - pattern: int(...)
+      # A Django query with the value in it is a queryset, not a path (`qs.exists()` asks the database).
+      - pattern: $MODEL.objects.$QUERY(...)
+      # ...and so is a query on a queryset held in a variable (`suggestions.filter(email=e).exists()`).
+      - patterns:
+          - pattern: $QS.$QUERY(...)
+          - metavariable-regex:
+              metavariable: $QUERY
+              regex: ^(filter|exclude|get_or_create|update_or_create|annotate|aggregate|values_list|order_by|distinct|select_related|prefetch_related|only|defer|using|count)$
       - pattern: float(...)
     pattern-sinks:
       - patterns:

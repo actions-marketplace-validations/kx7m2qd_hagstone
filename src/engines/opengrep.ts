@@ -1,6 +1,6 @@
 import { readdirSync } from "node:fs";
 import { rm } from "node:fs/promises";
-import { join, sep } from "node:path";
+import { join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   collapseOverlaps,
@@ -13,6 +13,7 @@ import {
 } from "../core/finding.js";
 import { buildDynXfile, type DynLang } from "./dyn-xfile.js";
 import { buildJavaXfile, relocate, type OgMetavars } from "./java-xfile.js";
+import { packageGate, requiredPackages } from "./package-gate.js";
 import { toRelative } from "./paths.js";
 import { run } from "./run.js";
 import type { EngineOutput } from "./types.js";
@@ -205,7 +206,69 @@ export interface OpengrepOptions {
   crossFile?: boolean;
 }
 
+/** Keep each Opengrep command line well under the OS argument limit. */
+const MAX_TARGET_CHARS = 100_000;
+
+/** Opengrep reports a file whose rules ran out of time as an error of type `Timeout` on that path. */
+export const isTimeout = (e: OgError): boolean => !!e.path && /timeout/i.test(Array.isArray(e.type) ? String(e.type[0]) : (e.type ?? ""));
+
+/** Per-rule, per-file limit (seconds) when re-running files that timed out, and how many to retry. */
+const RETRY_TIMEOUT_S = 120;
+const MAX_RETRY_FILES = 300;
+
+/**
+ * Opengrep gives each rule a few seconds per file and skips a file after three rules time out, so a big
+ * file on a busy machine can come back partly checked, and which findings survive changes from run to
+ * run. Re-run just those files with a long limit and no skip; results from the retry replace the partial
+ * ones for those files. A file that still times out stays in `errors` (reported as partly checked).
+ */
 async function runOnce(bin: string, root: string, ignores: string[], configs: string[], intrafile: boolean, targets?: string[]): Promise<OgOutput> {
+  const out = await runTargets(bin, root, ignores, configs, intrafile, targets, []);
+  const timedOut = [...new Set(out.errors.filter(isTimeout).map((e) => toRelative(root, e.path!)))];
+  if (!timedOut.length || timedOut.length > MAX_RETRY_FILES) return out;
+  let retry: OgOutput;
+  try {
+    retry = await runTargets(bin, root, ignores, configs, intrafile, timedOut, [`--timeout=${RETRY_TIMEOUT_S}`, "--timeout-threshold=0"]);
+  } catch {
+    return out; // The retry is a bonus: keep the first pass (its timeouts still say "partly checked").
+  }
+  const redone = new Set(timedOut);
+  const rel = (path: string) => toRelative(root, path);
+  return {
+    results: [...out.results.filter((r) => !redone.has(rel(r.path))), ...retry.results],
+    errors: [...out.errors.filter((e) => !(isTimeout(e) && redone.has(rel(e.path!)))), ...retry.errors],
+  };
+}
+
+async function runTargets(bin: string, root: string, ignores: string[], configs: string[], intrafile: boolean, targets: string[] | undefined, extra: string[]): Promise<OgOutput> {
+  if (targets && !targets.length) return { results: [], errors: [] };
+  const chunks = targets ? chunkTargets(targets) : [undefined];
+  if (chunks.length === 1) return runChunk(bin, root, ignores, configs, intrafile, chunks[0], extra);
+  // A long target list runs in several processes one after another (Opengrep has no target-list file).
+  const out: OgOutput = { results: [], errors: [] };
+  for (const chunk of chunks) {
+    const part = await runChunk(bin, root, ignores, configs, intrafile, chunk, extra);
+    out.results.push(...part.results);
+    out.errors.push(...part.errors);
+  }
+  return out;
+}
+
+/** Split targets into groups whose joined length stays under `MAX_TARGET_CHARS`. Pure. */
+export function chunkTargets(targets: string[], max = MAX_TARGET_CHARS): string[][] {
+  const chunks: string[][] = [];
+  let cur: string[] = [];
+  let len = 0;
+  for (const t of targets) {
+    if (cur.length && len + t.length + 1 > max) (chunks.push(cur), (cur = []), (len = 0));
+    cur.push(t);
+    len += t.length + 1;
+  }
+  if (cur.length) chunks.push(cur);
+  return chunks;
+}
+
+async function runChunk(bin: string, root: string, ignores: string[], configs: string[], intrafile: boolean, targets: string[] | undefined, extra: string[] = []): Promise<OgOutput> {
   // `--exclude=<p>` (not two argv items) so a pattern can never be read as a flag.
   const excludes = ignores.map((p) => `--exclude=${p.replace(/\/$/, "")}`);
   const args = [
@@ -219,26 +282,45 @@ async function runOnce(bin: string, root: string, ignores: string[], configs: st
     "--disable-nosem",
     "--x-ignore-semgrepignore-files",
     ...(intrafile ? ["--taint-intrafile"] : []),
+    ...extra,
     ...excludes,
     "--",
-    // A long target list would overflow the OS argument limit: scan everything instead (same results).
-    ...(targets?.length && targets.join(" ").length < 100_000 ? targets : ["."]),
+    ...(targets ?? ["."]),
   ];
-  // A crash (SIGBUS/SIGSEGV) has been seen when several multi-core Opengrep runs share a small machine
-  // (shared memory runs out). Retry once on a single core before reporting the engine as failed.
-  const res = await run(bin, args, { cwd: root }).catch((e: Error) => {
+  // A crash (SIGBUS/SIGSEGV), or an exit with no report at all, has been seen when several multi-core
+  // Opengrep runs share a small machine (memory runs out). Retry once on a single core before reporting
+  // the engine as failed; never read a missing report as "no findings".
+  const single = () => run(bin, ["scan", "--jobs=1", ...args.slice(1)], { cwd: root });
+  let res = await run(bin, args, { cwd: root }).catch((e: Error) => {
     if (!/ crashed \(SIG/.test(e.message)) throw e;
-    return run(bin, ["scan", "--jobs=1", ...args.slice(1)], { cwd: root });
+    return single();
   });
-  if (res.code !== 0 && !res.stdout.trim().startsWith("{")) {
-    throw new Error(`opengrep exited ${res.code}: ${res.stderr.trim().slice(0, 500)}`);
+  let out = parseReport(res.stdout);
+  if (!out) {
+    res = await single();
+    out = parseReport(res.stdout);
   }
-  return JSON.parse(res.stdout) as OgOutput;
+  if (!out) {
+    const why = res.stderr.trim().slice(0, 500) || (res.stdout.trim() ? "its report could not be read" : "it wrote no report");
+    throw new Error(`opengrep exited ${res.code}: ${why}`);
+  }
+  return out;
+}
+
+/** Opengrep's JSON report, or undefined when the output is missing, cut short or not a report. Pure. */
+export function parseReport(stdout: string): OgOutput | undefined {
+  if (!stdout.trim().startsWith("{")) return undefined;
+  try {
+    const out = JSON.parse(stdout) as Partial<OgOutput>;
+    return Array.isArray(out.results) ? { results: out.results, errors: out.errors ?? [] } : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** The Java pass: summaries first, then the rules with them injected; findings moved to the inner sink. */
 async function runJava(bin: string, root: string, ignores: string[], javaDir: string): Promise<OgOutput> {
-  const xf = await buildJavaXfile(root, ignores, javaDir, async (dir) => (await runOnce(bin, root, ignores, [dir], true)).results);
+  const xf = await buildJavaXfile(root, ignores, javaDir, async (dir, targets) => (await runOnce(bin, root, ignores, [dir], true, targets)).results);
   if (!xf) return runOnce(bin, root, ignores, [javaDir], true);
   try {
     const out = await runOnce(bin, root, ignores, [xf.rulesDir], true);
@@ -305,7 +387,39 @@ export async function runOpengrep(bin: string, root: string, ignores: string[], 
     }
   }
   const outs = await Promise.all(passes.map((p) => p()));
+  const gated = gateByPackage(root, outs);
   const findings = outs.flatMap((out) => normalizeOpengrep(root, out));
-  const warnings = [...new Set(outs.flatMap((out) => out.errors.map((e) => describeError(root, e))))];
-  return { findings: collapseOverlaps(findings), warnings };
+  // Files still timing out after the retry are listed once, as partly checked, instead of one warning each.
+  const errors = outs.flatMap((out) => out.errors);
+  const partial = [...new Set(errors.filter(isTimeout).map((e) => toRelative(root, e.path!)))].sort();
+  const warnings = [...new Set(errors.filter((e) => !isTimeout(e)).map((e) => describeError(root, e)))];
+  if (partial.length) {
+    warnings.unshift(
+      `opengrep: ${partial.length} ${partial.length === 1 ? "file was" : "files were"} only partly checked (rules ran out of time on ${partial.length === 1 ? "it" : "them"}, even on a retry with a ${RETRY_TIMEOUT_S}s limit): ${partial.slice(0, 10).join(", ")}${partial.length > 10 ? ` and ${partial.length - 10} more (--format json lists all)` : ""}`,
+    );
+  }
+  return { findings: collapseOverlaps(findings), warnings: [...warnings, ...gated], ...(partial.length ? { partial } : {}) };
+}
+
+/**
+ * Drop results of rules whose `metadata.requires-package` the project doesn't depend on
+ * (`package-gate.ts`), in place. Returns one warning per rule saying how many were left out.
+ */
+function gateByPackage(root: string, outs: OgOutput[]): string[] {
+  const keep = packageGate(root);
+  const dropped = new Map<string, { n: number; pkgs: string[] }>();
+  for (const out of outs) {
+    out.results = out.results.filter((r) => {
+      const pkgs = requiredPackages(r.extra.metadata);
+      if (!pkgs || keep(resolve(root, r.path), pkgs)) return true;
+      const id = ruleIdOf(r.check_id);
+      const d = dropped.get(id) ?? { n: 0, pkgs };
+      d.n++;
+      dropped.set(id, d);
+      return false;
+    });
+  }
+  return [...dropped].map(
+    ([id, d]) => `${id}: ${d.n} match${d.n === 1 ? "" : "es"} left out: no package.json above them depends on ${d.pkgs.slice(0, 3).join(", ")}${d.pkgs.length > 3 ? ", ..." : ""}`,
+  );
 }

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { calledElsewhere, collectCalls, declarations, injectedSink, isRequestRule, ownParamSource, newCallIndex, newTypeInfo, parseTypes, relatedTypes, relocate, ruleSections, type SinkSummary } from "../src/engines/java-xfile.js";
+import { calledElsewhere, callersOf, collectCalls, declarations,
+  declarationsWithLines, injectedSink, isRequestRule, ownParamSource, newCallIndex, newTypeInfo, parseTypes, relatedTypes, relocate, ruleSections, type SinkSummary } from "../src/engines/java-xfile.js";
 
 describe("parseTypes", () => {
   it("reads package, classes and supertypes, ignoring generics and comments", () => {
@@ -126,6 +127,10 @@ describe("calledElsewhere", () => {
     expect(idx.calls.has("util")).toBe(false);
     expect(idx.calls.has("List")).toBe(false);
   });
+  it("lists the files a later summary round has to rescan: callers through a related type only", () => {
+    expect(callersOf(idx, types, "OrderRepo", "findByName")).toEqual(["web/OrderController.java"]);
+    expect(callersOf(idx, types, "OrderRepo", "neverCalled")).toEqual([]);
+  });
 });
 
 describe("declarations", () => {
@@ -144,6 +149,10 @@ describe("declarations", () => {
 
   it("finds a single declaration", () => {
     expect(declarations(md5, "other")).toEqual([[]]);
+  });
+
+  it("gives each overload's line, so a summary can pin the overload it came from", () => {
+    expect(declarationsWithLines(md5, "getHashString").map((d) => [d.line, d.params.length])).toEqual([[2, 1], [3, 1], [5, 2], [7, 2]]);
   });
 });
 

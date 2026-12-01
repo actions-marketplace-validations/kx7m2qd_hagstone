@@ -68,3 +68,31 @@ function listUsers() {
 function createUser(u) {
   return u;
 }
+
+// GROUP BY from a query object that isn't the request (Directus get-ast-from-query.ts).
+function getAstFromQuery(options) {
+  let fields = ['*'];
+  // ok: js-client-controlled-authorization
+  if (options.query.group) {
+    fields = options.query.group;
+  }
+  return fields;
+}
+
+// Strapi users-permissions: the role id from the URL picks which role to delete.
+async function deleteRole(ctx) {
+  const roleID = ctx.params.role;
+  // ok: js-client-controlled-authorization
+  if (!roleID) {
+    await validateDeleteRoleBody(ctx.params);
+  }
+}
+
+function grant(req, res) {
+  const role = req.body.role;
+  // ruleid: js-client-controlled-authorization
+  if (role === 'admin') res.send(adminPanel());
+  const isAdmin = req.query.isAdmin;
+  // ruleid: js-client-controlled-authorization
+  if (isAdmin) res.send(adminPanel());
+}

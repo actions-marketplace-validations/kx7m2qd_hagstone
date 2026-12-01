@@ -22,6 +22,11 @@ export interface PkgRef {
   installScript?: boolean;
   /** Comes from a private scope/index/registry: never looked up on the public registry. */
   private?: boolean;
+  /**
+   * A package in this repository (a workspace), linked by the package manager instead of downloaded.
+   * "published": its package.json isn't `private`, so the project publishes it under this name.
+   */
+  workspace?: "published" | "unpublished";
 }
 
 export const normalizePypi = (name: string): string => name.toLowerCase().replace(/[-_.]+/g, "-");
@@ -72,7 +77,57 @@ function packageJsonLines(text: string): Record<string, LineIndex> {
   return out;
 }
 
-export function parsePackageJson(text: string, file: string): PkgRef[] {
+/** pnpm catalogs: catalog name ("default" for `catalog:`) → package name → version spec. */
+export type PnpmCatalogs = Map<string, Map<string, string>>;
+
+/**
+ * The `catalog:` and `catalogs:` maps of a pnpm-workspace.yaml. Only the flat shape pnpm documents
+ * (`name: spec` under `catalog:` or under `catalogs: <name>:`), read line by line: no YAML library.
+ */
+export function parsePnpmCatalogs(text: string): PnpmCatalogs {
+  const out: PnpmCatalogs = new Map();
+  const unquote = (v: string) => v.trim().replace(/^(['"])(.*)\1$/, "$2");
+  let current: Map<string, string> | undefined;
+  let inCatalogs = false;
+  let entryIndent = 0;
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.replace(/\s+#.*$/, "");
+    if (!line.trim() || /^\s*#/.test(raw)) continue;
+    const indent = line.length - line.trimStart().length;
+    if (indent === 0) {
+      current = undefined;
+      inCatalogs = /^catalogs:\s*$/.test(line);
+      if (/^catalog:\s*$/.test(line)) {
+        current = out.get("default") ?? new Map();
+        out.set("default", current);
+        entryIndent = -1;
+      }
+      continue;
+    }
+    if (inCatalogs && /^\s+[\w@./-]+:\s*$/.test(line) && (current === undefined || indent < entryIndent)) {
+      const name = unquote(line.trim().slice(0, -1));
+      current = out.get(name) ?? new Map();
+      out.set(name, current);
+      entryIndent = -1;
+      continue;
+    }
+    if (!current) continue;
+    if (entryIndent === -1) entryIndent = indent;
+    if (indent !== entryIndent) continue;
+    const m = line.trim().match(/^(['"]?)(@?[^'":\s]+)\1\s*:\s*(.+)$/);
+    if (m?.[2] && m[3]) current.set(m[2], unquote(m[3]));
+  }
+  return out;
+}
+
+/** `catalog:` / `catalog:<name>` → the spec the catalog holds, or undefined when it isn't one. */
+function catalogSpec(name: string, spec: string, catalogs: PnpmCatalogs | undefined): string | undefined {
+  const m = spec.trim().match(/^catalog:(.*)$/);
+  if (!m || !catalogs) return undefined;
+  return catalogs.get(m[1]?.trim() || "default")?.get(name);
+}
+
+export function parsePackageJson(text: string, file: string, catalogs?: PnpmCatalogs): PkgRef[] {
   let json: unknown;
   try {
     json = JSON.parse(text);
@@ -85,8 +140,12 @@ export function parsePackageJson(text: string, file: string): PkgRef[] {
   for (const section of NPM_SECTIONS) {
     const deps = (json as Record<string, unknown>)[section];
     if (typeof deps !== "object" || deps === null || Array.isArray(deps)) continue;
-    for (const [key, spec] of Object.entries(deps)) {
-      if (typeof spec !== "string" || !isRegistrySpec(spec)) continue;
+    for (const [key, written] of Object.entries(deps)) {
+      if (typeof written !== "string") continue;
+      // `catalog:` takes the spec from pnpm-workspace.yaml, where it may be an alias
+      // (`"@typescript/native": "catalog:"` → `npm:typescript@7.0.2`).
+      const spec = catalogSpec(key, written, catalogs) ?? written;
+      if (!isRegistrySpec(spec)) continue;
       const name = resolveAlias(key, spec);
       if (!name) continue;
       refs.push({ ecosystem: "npm", name, direct: true, file, line: lines[section]?.[key] ?? 1 });
@@ -402,6 +461,8 @@ export async function loadRefs(root: string, ignores: string[]): Promise<LoadedR
     }
   }
 
+  const workspace = await readText(root, "pnpm-workspace.yaml");
+  const catalogs = workspace === undefined ? undefined : parsePnpmCatalogs(workspace);
   for (const [dir, { pj, lock }] of byDir) {
     const rcs = await npmrcFor(root, dir, rcCache);
     const scopes = new Set(rcs.flatMap((r) => [...r.scopes]));
@@ -410,7 +471,7 @@ export async function loadRefs(root: string, ignores: string[]): Promise<LoadedR
       if (custom || (r.name.startsWith("@") && scopes.has(r.name.slice(0, r.name.indexOf("/")).toLowerCase()))) r.private = true;
     };
 
-    const pjRefs = pj ? parsePackageJson((await readText(root, pj)) ?? "", pj) : [];
+    const pjRefs = pj ? parsePackageJson((await readText(root, pj)) ?? "", pj, catalogs) : [];
     const lockParse = lock ? parsePackageLock((await readText(root, lock)) ?? "", lock) : undefined;
     if (lockParse?.unsupported) notes.push(`${lock}: lockfileVersion 1 not checked by pkgrisk`);
     const lockRefs = lockParse?.refs ?? [];
@@ -427,6 +488,33 @@ export async function loadRefs(root: string, ignores: string[]): Promise<LoadedR
       refs.push(l);
     }
     for (const r of refs) if (r.ecosystem === "npm" && (r.file === pj || r.file === lock)) markPrivate(r);
+  }
+  // A dependency named like a package.json in this repository is a workspace package: npm, Yarn and
+  // pnpm link it from the repo. It is not looked up on the registry (it may never be published),
+  // and the note names each one so nothing is skipped silently.
+  const local = new Map<string, "published" | "unpublished">();
+  for (const [, { pj }] of byDir) {
+    if (!pj) continue;
+    try {
+      const doc = JSON.parse((await readText(root, pj)) ?? "{}") as { name?: unknown; private?: unknown };
+      if (typeof doc.name === "string" && doc.name) local.set(doc.name, doc.private === true ? "unpublished" : "published");
+    } catch {
+      // An unreadable package.json names nothing.
+    }
+  }
+  const linked = new Set<string>();
+  for (const r of refs) {
+    if (r.ecosystem === "npm" && local.has(r.name)) {
+      r.private = true;
+      r.workspace = local.get(r.name);
+      linked.add(r.name);
+    }
+  }
+  if (linked.size) {
+    const names = [...linked].sort();
+    notes.push(
+      `${names.length} ${names.length === 1 ? "dependency is a package" : "dependencies are packages"} in this repository (workspaces), linked from the repo rather than installed from the registry: ${names.slice(0, 10).join(", ")}${names.length > 10 ? ` and ${names.length - 10} more` : ""}`,
+    );
   }
   for (const u of unsupported) notes.push(`${u}: not checked by pkgrisk`);
   return { refs, notes };

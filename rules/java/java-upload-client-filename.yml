@@ -45,6 +45,17 @@ rules:
               - pattern-inside: if (!$C.contains($X)) { ... }
               - pattern-inside: if (!$C.contains($X)) $S;
           - pattern: $X
+      # The app's own check, called for its exception (`FileUtils.validateUploadFilename(name)`):
+      # clean from there on.
+      - by-side-effect: true
+        patterns:
+          - pattern-either:
+              - pattern: $VC.$VALIDATE($X);
+              - pattern: $VALIDATE($X);
+          - metavariable-regex:
+              metavariable: $VALIDATE
+              regex: (?i)^(validate|check|verify|assert|ensure|require)\w*(file|path|name|dir)\w*$
+          - focus-metavariable: $X
     pattern-sinks:
       - patterns:
           - pattern-either:

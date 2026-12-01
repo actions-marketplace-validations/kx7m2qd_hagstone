@@ -45,6 +45,18 @@ rules:
     pattern-sanitizers:
       - pattern: int(...)
       - pattern: float(...)
+      # SQLAlchemy expressions bind their values as parameters (`table.delete().where(col.in_(keys))`).
+      # Raw SQL has to go through text(), which is a sink of its own.
+      - pattern-either:
+          - pattern: $Q.where(...)
+          - pattern: $Q.filter(...)
+          - pattern: $Q.filter_by(...)
+          - pattern: $Q.values(...)
+          - pattern: $COL.in_(...)
+          - pattern: sqlalchemy.select(...)
+          - pattern: sqlalchemy.insert(...)
+          - pattern: sqlalchemy.update(...)
+          - pattern: sqlalchemy.delete(...)
     pattern-sinks:
       - patterns:
           - pattern-either:

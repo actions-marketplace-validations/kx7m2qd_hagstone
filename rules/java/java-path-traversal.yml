@@ -67,6 +67,52 @@ rules:
               - pattern-inside: if (!$X.matches($RE)) { ... }
               - pattern-inside: if (!$X.matches($RE)) $S;
           - pattern: $X
+      # The app's own check, called for its exception (`FileUtils.validateUploadFilename(name)`):
+      # clean from there on.
+      - by-side-effect: true
+        patterns:
+          - pattern-either:
+              - pattern: $VC.$VALIDATE($X);
+              - pattern: $VALIDATE($X);
+          - metavariable-regex:
+              metavariable: $VALIDATE
+              regex: (?i)^(validate|check|verify|assert|ensure|require)\w*(file|path|name|dir)\w*$
+          - focus-metavariable: $X
+      # Rejected unless it is inside the base directory, the fix this rule's message gives
+      # (`if (!resolved.normalize().startsWith(base)) throw ...`): clean from there on. The check
+      # has to throw or return; one that only logs is not a guard.
+      - by-side-effect: true
+        patterns:
+          - pattern-either:
+              - pattern-inside: if (!$X.startsWith($BASE)) { ... throw $EX; }
+              - pattern-inside: if (!$X.startsWith($BASE)) { ... return ...; }
+              - pattern-inside: if (!$X.startsWith($BASE)) throw $EX;
+              - pattern-inside: if (!$X.startsWith($BASE)) return ...;
+              - pattern-inside: if (!$X.$M1().startsWith($BASE)) { ... throw $EX; }
+              - pattern-inside: if (!$X.$M1().startsWith($BASE)) { ... return ...; }
+              - pattern-inside: if (!$X.$M1().startsWith($BASE)) throw $EX;
+              - pattern-inside: if (!$X.$M1().startsWith($BASE)) return ...;
+              - pattern-inside: if (!$X.$M1().$M2().startsWith($BASE)) { ... throw $EX; }
+              - pattern-inside: if (!$X.$M1().$M2().startsWith($BASE)) { ... return ...; }
+              - pattern-inside: if (!$X.$M1().$M2().startsWith($BASE)) throw $EX;
+              - pattern-inside: if (!$X.$M1().$M2().startsWith($BASE)) return ...;
+              # Rejected through a helper (`DEException.throwException(...)`).
+              - patterns:
+                  - pattern-either:
+                      - pattern-inside: if (!$X.startsWith($BASE)) { ... $T.$THROW(...); }
+                      - pattern-inside: if (!$X.$M1().startsWith($BASE)) { ... $T.$THROW(...); }
+                      - pattern-inside: if (!$X.$M1().$M2().startsWith($BASE)) { ... $T.$THROW(...); }
+                  - metavariable-regex:
+                      metavariable: $THROW
+                      regex: ^throw\w*$
+          - pattern: $X
+      # A one-argument filename helper (`CommonUtils.getFileName(orgName)`) keeps the last segment,
+      # like FilenameUtils.getName.
+      - patterns:
+          - pattern: $CLS.getFileName($NAME)
+          - metavariable-regex:
+              metavariable: $CLS
+              regex: ^[A-Z]\w*$
       - pattern: org.apache.commons.io.FilenameUtils.getName(...)
       # The text after the last dot, and only when the dot follows the last separator: never a path.
       - pattern: org.apache.commons.io.FilenameUtils.getExtension(...)
@@ -97,6 +143,55 @@ rules:
               - pattern: Path.of(...)
               - pattern: (java.nio.file.Path $P).resolve(...)
               - pattern: (java.nio.file.Path $P).resolveSibling(...)
+          # Computed into a variable that the next lines check against the base directory.
+          - pattern-not-inside: |
+              $TY $V = $E;
+              ...
+              if (!$V.startsWith($BASE)) { ... throw $EX; }
+          - pattern-not-inside: |
+              $TY $V = $E;
+              ...
+              if (!$V.startsWith($BASE)) { ... return ...; }
+          - pattern-not-inside: |
+              $TY $V = $E;
+              ...
+              if (!$V.$M1().startsWith($BASE)) { ... throw $EX; }
+          - pattern-not-inside: |
+              $TY $V = $E;
+              ...
+              if (!$V.$M1().startsWith($BASE)) { ... return ...; }
+          - pattern-not-inside: |
+              $TY $V = $E;
+              ...
+              if (!$V.$M1().$M2().startsWith($BASE)) { ... throw $EX; }
+          - pattern-not-inside: |
+              $TY $V = $E;
+              ...
+              if (!$V.$M1().$M2().startsWith($BASE)) { ... return ...; }
+          - pattern-not-inside: |
+              $TY $V = $E;
+              ...
+              if (!$V.startsWith($BASE)) { ... $T.throwException(...); }
+          - pattern-not-inside: |
+              $TY $V = $E;
+              ...
+              if (!$V.startsWith($BASE)) { ... $T.throwError(...); }
+          - pattern-not-inside: |
+              $TY $V = $E;
+              ...
+              if (!$V.$M1().startsWith($BASE)) { ... $T.throwException(...); }
+          - pattern-not-inside: |
+              $TY $V = $E;
+              ...
+              if (!$V.$M1().startsWith($BASE)) { ... $T.throwError(...); }
+          - pattern-not-inside: |
+              $TY $V = $E;
+              ...
+              if (!$V.$M1().$M2().startsWith($BASE)) { ... $T.throwException(...); }
+          - pattern-not-inside: |
+              $TY $V = $E;
+              ...
+              if (!$V.$M1().$M2().startsWith($BASE)) { ... $T.throwError(...); }
           # `Paths.get(name).getFileName()` / `new File(name).getName()` keep only the file name.
           - pattern-not-inside: java.nio.file.Paths.get(...).getFileName()
           - pattern-not-inside: Paths.get(...).getFileName()

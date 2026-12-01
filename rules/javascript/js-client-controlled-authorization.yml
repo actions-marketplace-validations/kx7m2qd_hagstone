@@ -16,31 +16,69 @@ rules:
       severity: high
     mode: taint
     pattern-sources:
-      - patterns:
+      # FLAG: a yes/no the client sets (`isAdmin`); VALUE: a role or permission name.
+      - label: FLAG
+        patterns:
           - pattern-either:
               - pattern: $REQ.$SRC.$KEY
               - pattern: $REQ.$SRC[$KEY]
           - metavariable-regex:
               metavariable: $SRC
               regex: ^(query|body|params|headers|cookies|signedCookies)$
+          # A request object, not any `options.query` (Directus passes its own query object around).
+          - metavariable-regex:
+              metavariable: $REQ
+              regex: ^(req|request|ctx|ctx\.request|c\.req|this\.req|this\.request)$
           - metavariable-regex:
               metavariable: $KEY
-              regex: (?i)^[\"']?(x-)?(user[-_]?)?(roles?|is[-_]?admin|admin|is[-_]?staff|is[-_]?superuser|superuser|privileges?|permissions?|access[-_]?level|user[-_]?type|account[-_]?type|group)[\"']?$
-      - patterns:
+              regex: (?i)^[\"']?(x-)?(user[-_]?)?(is[-_]?admin|admin|is[-_]?staff|is[-_]?superuser|superuser)[\"']?$
+      - label: VALUE
+        patterns:
+          - pattern-either:
+              - pattern: $REQ.$SRC.$KEY
+              - pattern: $REQ.$SRC[$KEY]
+          - metavariable-regex:
+              metavariable: $SRC
+              regex: ^(query|body|params|headers|cookies|signedCookies)$
+          # A request object, not any `options.query` (Directus passes its own query object around).
+          - metavariable-regex:
+              metavariable: $REQ
+              regex: ^(req|request|ctx|ctx\.request|c\.req|this\.req|this\.request)$
+          - metavariable-regex:
+              metavariable: $KEY
+              regex: (?i)^[\"']?(x-)?(user[-_]?)?(roles?|privileges?|permissions?|access[-_]?level|user[-_]?type|account[-_]?type|user[-_]?group)[\"']?$
+      - label: FLAG
+        patterns:
           - pattern-either:
               - pattern: $REQ.get("$KEY")
               - pattern: $REQ.header("$KEY")
           # Express/Koa request objects only: `params.get("role")` on a browser URLSearchParams, or
-          # `map.get(group)`, is not request data reaching the server.
+          # `map.get(group)`, is not request data reaching the server. A bare `group` key is left out:
+          # it is as often SQL GROUP BY (`req.query.group`) as a user group.
           - metavariable-regex:
               metavariable: $REQ
               regex: ^(req|request|ctx|ctx\.request|c\.req)$
           - metavariable-regex:
               metavariable: $KEY
-              regex: (?i)^[\"']?(x-)?(user[-_]?)?(roles?|is[-_]?admin|admin|is[-_]?staff|is[-_]?superuser|superuser|privileges?|permissions?|access[-_]?level|user[-_]?type|account[-_]?type|group)[\"']?$
+              regex: (?i)^[\"']?(x-)?(user[-_]?)?(is[-_]?admin|admin|is[-_]?staff|is[-_]?superuser|superuser)[\"']?$
+      - label: VALUE
+        patterns:
+          - pattern-either:
+              - pattern: $REQ.get("$KEY")
+              - pattern: $REQ.header("$KEY")
+          # Express/Koa request objects only: `params.get("role")` on a browser URLSearchParams, or
+          # `map.get(group)`, is not request data reaching the server. A bare `group` key is left out:
+          # it is as often SQL GROUP BY (`req.query.group`) as a user group.
+          - metavariable-regex:
+              metavariable: $REQ
+              regex: ^(req|request|ctx|ctx\.request|c\.req)$
+          - metavariable-regex:
+              metavariable: $KEY
+              regex: (?i)^[\"']?(x-)?(user[-_]?)?(roles?|privileges?|permissions?|access[-_]?level|user[-_]?type|account[-_]?type|user[-_]?group)[\"']?$
     pattern-sinks:
       # Compared with a privileged value, or used as a yes/no in a condition.
-      - patterns:
+      - requires: FLAG or VALUE
+        patterns:
           - pattern-either:
               - pattern: $T == "$LIT"
               - pattern: $T === "$LIT"
@@ -52,7 +90,9 @@ rules:
               metavariable: $LIT
               regex: (?i)^(admin|administrator|root|superuser|super[-_]?admin|staff|manager|owner|true|1|yes)$
           - focus-metavariable: $T
-      - patterns:
+      # Only a yes/no flag is a decision on its own: `if (!roleId)` checks that an id was sent.
+      - requires: FLAG
+        patterns:
           - pattern-either:
               - pattern: $T === true
               - pattern: $T == true

@@ -1,0 +1,337 @@
+import { readFile } from "node:fs/promises";
+import { dirname, isAbsolute, join } from "node:path";
+import { SEVERITY_ORDER, type Finding } from "./finding.js";
+
+/**
+ * A redirect, file path or URL finding whose value goes through a check first: `if not
+ * _allow_redirect(url): return`, `if (!FileUtils.checkAllowDownload(name)) throw ...`,
+ * `if (!p.normalize().startsWith(base)) return`, a call to `validateUrl(url)` that throws. The rules
+ * can't see what such a check accepts (it is often in another function or file), so the finding stays,
+ * lowered one level, with the check quoted so a reader can confirm it. Only checks on the flagged value
+ * (or a variable made from it) count: `if not form.is_valid(): return` says nothing about `next`.
+ *
+ * Reads the project's own files locally; nothing leaves the machine.
+ */
+
+/** Rules about where a value points (a page, a file, a host), where an allowlist check is the fix. */
+const GUARDED_RULES = /(?:open-redirect|path-traversal|path-join|upload-client-filename|ssrf|sanitizer-bypass)/;
+
+/** Names of checks: `_allow_redirect`, `isSafeUrl`, `checkAllowDownload`, `validate_path`, `isPathInside`. */
+const CHECK_NAME = /(?<!un)safe|(?<!in)valid|allow|check|sanitiz|verify|ensure|assert|whitelist|allowlist|permit|trusted|contain|within|inside/i;
+/** Form and object validation (`form.is_valid()`) says nothing about where a value points. */
+const NOT_A_CHECK = /^(?:is_?valid|isValid|valid|full_clean|validated?_data|checked)$/i;
+const isCheckName = (n: string) => CHECK_NAME.test(n) && !NOT_A_CHECK.test(n);
+/** A checker called on its own line, which throws on bad input: named for what it checks. */
+const THROWING_CHECK =
+  /^\s*(?:await\s+)?(?:[\w$]+\.)*(?:check|validate|verify|assert|ensure)\w*(?:url|uri|path|file|redirect|host|domain|origin|inside|within|allowed|safe|type|ssrf|internal|download|upload|name|extension|target)\w*\s*\(/i;
+/** Containment tests written inline. */
+const CONTAINMENT = /\.(?:startsWith|startswith|is_relative_to)\s*\(|commonpath\s*\(/;
+const LEAVES = /\b(?:return|throw|raise|abort|continue|break)\b|HttpResponseForbidden|HttpResponseBadRequest|Http404|PermissionDenied/;
+const DECL =
+  /^\s*(?:(?:export\s+)?(?:default\s+)?(?:async\s+)?function\b|(?:async\s+)?def\s|(?:public|private|protected|static|final)\b[^;=]*\(|(?!(?:if|for|while|switch|catch|with|else)\b)[\w$]+\s*\([^)]*\)\s*(?::\s*[\w<>[\]|, ]+)?\s*\{\s*$|.*=>\s*\{\s*$)/;
+const NOT_NAMES = new Set([
+  "if", "not", "and", "or", "in", "is", "return", "await", "new", "this", "self", "None", "null", "true", "false", "True",
+  "False", "const", "let", "var", "String", "str", "int", "len", "request", "req", "res", "response", "get", "args",
+]);
+
+const MAX_REGION = 80;
+const indent = (l: string) => /^\s*/.exec(l)![0].replace(/\t/g, "    ").length;
+const MAX_REASON_SNIPPET = 100;
+
+type Lines = string[];
+const cache = new Map<string, Promise<Lines | undefined>>();
+
+function linesOf(path: string): Promise<Lines | undefined> {
+  let p = cache.get(path);
+  if (!p) {
+    p = readFile(path, "utf8").then(
+      (t) => t.split(/\r?\n/),
+      () => undefined,
+    );
+    cache.set(path, p);
+  }
+  return p;
+}
+
+/** Code without its string literals, so `throw new Error("Use a valid id")` doesn't read as a check. */
+const code = (line: string) => line.replace(/(["'`])(?:\\.|(?!\1).)*\1/g, '""');
+const identifiers = (text: string) => new Set([...text.matchAll(/[A-Za-z_$][\w$]*/g)].map((m) => m[0]).filter((n) => n.length > 1 && !NOT_NAMES.has(n)));
+const mentions = (line: string, names: Set<string>) => [...identifiers(line)].some((n) => names.has(n));
+
+/** First line of the function that contains `line` (0-based), looking at most MAX_REGION lines up. */
+function regionStart(lines: Lines, line: number): number {
+  for (let i = line - 1; i >= Math.max(0, line - MAX_REGION); i--) if (DECL.test(lines[i] ?? "")) return i;
+  return Math.max(0, line - MAX_REGION);
+}
+
+/** The flagged value's names, widened through assignments in the region (`path = base + name` adds `name` and the other way round). */
+function relatedNames(region: Lines, seed: Set<string>): Set<string> {
+  const names = new Set(seed);
+  for (let round = 0; round < 3; round++) {
+    let grew = false;
+    for (const l of region) {
+      const m = /^\s*(?:(?:const|let|var|final|[\w<>[\]]+)\s+)?([A-Za-z_$][\w$]*)\s*(?::\s*[\w<>[\]|, ]+)?\s*=(?!=)\s*(.+)$/.exec(l);
+      if (!m) continue;
+      const [, lhs, rhs] = m;
+      const rhsNames = identifiers(rhs!);
+      if (names.has(lhs!)) for (const n of rhsNames) if (!names.has(n)) (names.add(n), (grew = true));
+      if (!names.has(lhs!) && [...rhsNames].some((n) => names.has(n))) (names.add(lhs!), (grew = true));
+    }
+    if (!grew) break;
+  }
+  return names;
+}
+
+/** The condition of an `if` line: inside its parentheses (JS, Java) or before its colon (Python). */
+function condition(l: string): string {
+  const open = l.search(/\b(?:if|elif)\s*\(/);
+  if (open >= 0) {
+    let depth = 0;
+    const from = l.indexOf("(", open);
+    for (let i = from; i < l.length; i++) {
+      if (l[i] === "(") depth++;
+      if (l[i] === ")" && --depth === 0) return l.slice(from + 1, i);
+    }
+    return l.slice(from + 1);
+  }
+  const m = /\b(?:if|elif)\s+(.*?):\s*(?:#.*)?$/.exec(l);
+  return m ? m[1]! : l;
+}
+
+/** An `if` whose condition runs over several lines (`if a and check(\n    b\n):`), joined into one line. */
+function joinedLine(region: Lines, i: number): string {
+  let text = region[i]!;
+  let depth = 0;
+  for (const ch of code(text)) depth += ch === "(" ? 1 : ch === ")" ? -1 : 0;
+  for (let j = i + 1; depth > 0 && j < Math.min(region.length, i + 6); j++) {
+    text += " " + region[j]!.trim();
+    for (const ch of code(region[j]!)) depth += ch === "(" ? 1 : ch === ")" ? -1 : 0;
+  }
+  return text;
+}
+
+/** Request reads written inline at the use (`request.args.get("next")`, `req.query["to"]`), compared as text. */
+function inlineReads(snippet: string): string[] {
+  const out = [...snippet.matchAll(/[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*(?:\.get\(\s*["'][^"']+["']\s*\)|\[\s*["'][^"']+["']\s*\])/g)].map((m) => m[0]);
+  return out.filter((e) => /\b(?:request|req|params|query|args|GET|POST|form)\b/.test(e)).map((e) => e.replace(/\s+/g, ""));
+}
+const hasRead = (text: string, reads: string[]) => reads.length > 0 && reads.some((r) => text.replace(/\s+/g, "").includes(r));
+
+/** A condition that rejects traversal on its own terms: `..` segments, a leading `/`, an absolute path. Read with string literals kept. */
+const REJECTS_TRAVERSAL = /["']\.\.["']|\.(?:startsWith|startswith)\(\s*["'][/\\]{1,2}["']\s*\)|\bisAbsolute\(|\bisabs\(/;
+/** The value comes out of a signature check that raises on a forged value (Django's `signer.unsign`, `signing.loads`). */
+const SIGNED = /=\s*(?:[\w$]+\.)*(?:unsign|unsign_object)\s*\(|=\s*signing\.loads\s*\(/;
+
+/** A line that checks one of `names` and leaves when the check fails, or a call to a checker that throws. */
+function guardAt(region: Lines, i: number, names: Set<string>): boolean {
+  const l = code(region[i]!);
+  if (!mentions(l, names)) return false;
+  const isIf = /^\s*(?:}\s*else\s+)?if\b/.test(l) || /^\s*if\s*\(/.test(l);
+  if (isIf) {
+    const raw = joinedLine(region, i);
+    const c = condition(code(raw));
+    if (!mentions(c, names)) return false;
+    const negated = /!\s*[\w$.(]|\bnot\s+[\w(]|===?\s*false|is\s+False/.test(c);
+    const checks = CONTAINMENT.test(c) || [...identifiers(c)].some(isCheckName);
+    const leaves = region.slice(i, i + 6).some((x) => LEAVES.test(x));
+    // `if (value.startsWith("/") || value.contains("..")) throw ...`: rejects the bad shapes directly.
+    const rejects = !negated && REJECTS_TRAVERSAL.test(condition(raw));
+    return leaves && ((negated && checks) || rejects);
+  }
+  // `url = signer.unsign(request.GET.get("url"))`: a forged value raises before it is used.
+  if (SIGNED.test(l)) return true;
+  // `checkUploadFileType(file);` / `await validateUrl(url)` / `assertInside(base, p)`: a checker that throws.
+  return THROWING_CHECK.test(l);
+}
+
+/** `from pkg.mod import fn` → candidate files for `fn` under `root`. */
+function pythonImportFiles(lines: Lines, name: string, root: string): string[] {
+  for (const l of lines) {
+    const m = /^\s*from\s+([\w.]+)\s+import\s+(.+)$/.exec(l);
+    if (!m || !new RegExp(`\\b${name}\\b`).test(m[2]!)) continue;
+    const base = join(root, ...m[1]!.split("."));
+    return [`${base}.py`, join(base, "__init__.py")];
+  }
+  return [];
+}
+
+/** Whether `fn`, defined in one of `files`, contains a check that leaves or throws. */
+async function functionChecks(fn: string, files: string[]): Promise<string | undefined> {
+  for (const file of files) {
+    const lines = await linesOf(file);
+    if (!lines) continue;
+    const start = lines.findIndex((l) => new RegExp(`^\\s*(?:async\\s+)?def\\s+${fn}\\s*\\(|function\\s+${fn}\\s*\\(|\\b${fn}\\s*\\([^)]*\\)\\s*\\{`).test(l));
+    if (start < 0) continue;
+    const body = lines.slice(start + 1, start + 1 + MAX_REGION);
+    const end = body.findIndex((l) => DECL.test(l) && !/^\s{4,}/.test(l));
+    const own = end < 0 ? body : body.slice(0, end);
+    const params = identifiers((lines[start]!.match(/\(([^)]*)\)/) ?? ["", ""])[1]!);
+    for (let i = 0; i < own.length; i++) {
+      const l = condition(code(own[i]!));
+      const checks = /\bif\b/.test(own[i]!) && (CONTAINMENT.test(l) || [...identifiers(l)].some((n) => isCheckName(n) && n !== fn && !params.has(n)));
+      if (checks && mentions(l, params) && own.slice(i, i + 4).some((x) => LEAVES.test(x))) return `${fn}() checks it: \`${l.trim().slice(0, MAX_REASON_SNIPPET)}\``;
+    }
+  }
+  return undefined;
+}
+
+async function findGuard(f: Finding, root: string): Promise<string | undefined> {
+  const points = [...(f.dataflow ?? []), { path: f.location.path, line: f.location.startLine, snippet: f.location.snippet }];
+  const seed = new Set<string>();
+  for (const p of points) for (const n of identifiers(p.snippet ?? "")) seed.add(n);
+  const seen = new Set<string>();
+  for (const p of points) {
+    const key = `${p.path}:${p.line}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const abs = isAbsolute(p.path) ? p.path : join(root, p.path);
+    const lines = await linesOf(abs);
+    if (!lines || p.line < 1) continue;
+    const start = regionStart(lines, p.line - 1);
+    const region = lines.slice(start, p.line - 1);
+    const names = relatedNames(region, seed);
+    for (let i = 0; i < region.length; i++) {
+      if (guardAt(region, i, names)) return `\`${region[i]!.trim().slice(0, MAX_REASON_SNIPPET)}\` (${p.path}:${start + i + 1})`;
+    }
+    // `if url and _allow_redirect(url): return redirect(url)`: the use is inside the block a check opens.
+    const at = lines[p.line - 1] ?? "";
+    const reads = inlineReads(at);
+    for (let i = Math.max(0, region.length - 5); i < region.length; i++) {
+      const raw = joinedLine(region, i);
+      const l = condition(code(raw));
+      const opens = /^\s*(?:}\s*else\s+)?(?:if|elif)\b/.test(region[i]!) && !/!\s*[\w$.(]|\bnot\s+[\w(]/.test(l);
+      const checks = CONTAINMENT.test(l) || [...identifiers(l)].some(isCheckName);
+      // `if request.args.get("next") and is_safe_url(request.args.get("next")):` then `redirect(request.args.get("next"))`.
+      const about = mentions(l, names) || hasRead(condition(raw), reads);
+      if (opens && checks && about && indent(at) > indent(region[i]!)) return `\`${raw.trim().slice(0, MAX_REASON_SNIPPET)}\` (${p.path}:${start + i + 1})`;
+    }
+    // `next_path = get_next_path(unsafe)`: a helper the value passes through, which does the check itself.
+    for (let i = 0; i < region.length; i++) {
+      const m = /^\s*([A-Za-z_$][\w$]*)\s*=\s*(?:await\s+)?(?:[\w$]+\.)*([A-Za-z_$][\w$]*)\s*\(/.exec(region[i]!);
+      if (!m || !names.has(m[1]!)) continue;
+      const fn = m[2]!;
+      const files = [abs, ...pythonImportFiles(lines, fn, root), ...pythonImportFiles(lines, fn, dirname(abs))];
+      const inner = await functionChecks(fn, files);
+      if (inner) return `${inner} (called at ${p.path}:${start + i + 1})`;
+    }
+  }
+  return undefined;
+}
+
+/** A value the app fixes: a setting, an UPPER_CASE constant, a route it reverses. */
+const FIXED = String.raw`(?:settings\.[A-Z][A-Z0-9_]*|[A-Z][A-Z0-9_]{2,}|(?:[\w.]+\.)?(?:reverse|url_for)\((?:[^()]|\([^()]*\))*\))`;
+const ESC = (n: string) => n.replace(/[$]/g, "\\$&");
+
+/**
+ * Redirect targets that start with a fixed value followed by `?`, or with a full `https://host/` literal:
+ * the request picks only the query or the path, not the site (`settings.PUSHOVER_URL + "?" + urlencode(...)`,
+ * `f"{reverse('detail')}?{query}"`). Returns the fixed part.
+ */
+async function fixedPrefix(f: Finding, root: string): Promise<string | undefined> {
+  if (!/open-redirect/.test(f.ruleId)) return undefined;
+  const abs = isAbsolute(f.location.path) ? f.location.path : join(root, f.location.path);
+  const lines = await linesOf(abs);
+  const sink = lines?.[f.location.startLine - 1];
+  if (!lines || !sink) return undefined;
+  const region = lines.slice(regionStart(lines, f.location.startLine - 1), f.location.startLine - 1).join("\n");
+  const direct = new RegExp(String.raw`(?:redirect|Redirect\w*)\(\s*(?:(${FIXED})\s*\+\s*["']\?|f["']\{(${FIXED})\}\?|["'\`](https?://[\w.-]+(?::\d+)?/))`).exec(sink);
+  if (direct) return direct[1] ?? direct[2] ?? direct[3];
+  for (const name of identifiers(sink)) {
+    const n = ESC(name);
+    // `url = settings.X + "?" + ...` (possibly wrapped in parentheses over several lines).
+    const query = new RegExp(String.raw`\b${n}\s*=\s*\(?\s*(${FIXED})\s*\+\s*["']\?`).exec(region);
+    if (query) return query[1];
+    // `url = reverse(...)` and then `redirect(f"{url}?{...}")` or `redirect(url + "?" + ...)`.
+    const base = new RegExp(String.raw`\b${n}\s*=\s*(${FIXED})\s*$`, "m").exec(region);
+    if (base && new RegExp(String.raw`f["']\{${n}\}\?|\b${n}\s*\+\s*["']\?`).test(sink)) return base[1];
+    // `url = reverse(...)` (over several lines), then only `url += f"?{...}"`, then `redirect(url)`.
+    const begin = new RegExp(String.raw`^\s*${n}\s*=\s*((?:[\w.]+\.)?(?:reverse|url_for)\(|settings\.[A-Z][A-Z0-9_]*\b|[A-Z][A-Z0-9_]{2,}\b)`, "m").exec(region);
+    if (begin && new RegExp(String.raw`\(\s*${n}\s*\)`).test(sink)) {
+      const later = region.slice(begin.index + begin[0].length);
+      const writes = [...later.matchAll(new RegExp(String.raw`^\s*${n}\s*(\+?=)(?!=)\s*(.*)$`, "gm"))];
+      if (writes.length && writes.every((w) => w[1] === "+=" && /^f?["']\?/.test(w[2]!))) return begin[1]!.endsWith("(") ? `${begin[1]}...)` : begin[1];
+    }
+  }
+  return undefined;
+}
+
+function oneLower(s: Finding["severity"]): Finding["severity"] {
+  return SEVERITY_ORDER[Math.min(SEVERITY_ORDER.indexOf(s) + 1, SEVERITY_ORDER.length - 1)]!;
+}
+
+/** Lower redirect/path/URL findings whose value is checked before use, quoting the check. Mutates in place. */
+export async function applyGuards(findings: Finding[], root: string): Promise<void> {
+  cache.clear();
+  for (const f of findings) {
+    if (f.category !== "code" || f.lowered || !GUARDED_RULES.test(f.ruleId)) continue;
+    const lower = oneLower(f.severity);
+    if (lower === f.severity) continue;
+    const fixed = await fixedPrefix(f, root);
+    const guard = fixed ? undefined : await findGuard(f, root);
+    const reason = fixed
+      ? `The address starts with a fixed value (\`${fixed.slice(0, MAX_REASON_SNIPPET)}\`) and request data only follows it, so the request can't choose the site. Lowered one level; confirm the fixed part is a full URL or a path with a single leading \`/\`.`
+      : guard
+        ? `A check runs on this value first: ${guard}. Hagstone can't see everything it accepts. Lowered one level; confirm it rejects other hosts, absolute URLs and \`..\` paths as this use needs.`
+        : undefined;
+    if (!reason) continue;
+    f.lowered = { reason, originalSeverity: f.severity };
+    f.severity = lower;
+  }
+  cache.clear();
+}
+
+/** Rules about a weak algorithm or random source, judged by what the value is for. */
+const WEAK_HASH = /-weak-hash$/;
+const WEAK_RANDOM = /-weak-random$/;
+/** Names that say a value protects something: these keep their severity. */
+const SECURITY_USE = /passw|passwd|pwd|secret|token|(?<![a-z])session|[a-z]Session(?:Id|Key|Token|Secret)\b|signature|\bsign(?:ed|ing)?\b|hmac|salt|otp|verifier|csrf|api_?key|credential|auth(?!or)|login|cipher|encrypt|private/i;
+const NON_SECURITY_HASH = /cache|etag|checksum|fingerprint|bucket|dedup|rate_?limit|throttle|uuid|gravatar|avatar|colou?r|shard|partition|integrity|content_?hash|file_?hash|digest_?of_?file/i;
+const NON_SECURITY_RANDOM = /jitter|backoff|delay|retry|shuffle|colou?r|animation|position|offset|width|height|demo|mock|sample|placeholder|hue|opacity/i;
+
+/**
+ * `near`: the flagged line, the two around it and the enclosing function's first line. `whole`: the
+ * function up to two lines past the flagged one.
+ */
+async function useContext(f: Finding, root: string): Promise<{ near: string; whole: string } | undefined> {
+  const abs = isAbsolute(f.location.path) ? f.location.path : join(root, f.location.path);
+  const lines = await linesOf(abs);
+  if (!lines) return undefined;
+  const at = f.location.startLine - 1;
+  const start = regionStart(lines, at);
+  return {
+    near: [lines[start] ?? "", ...lines.slice(Math.max(start + 1, at - 2), at + 3)].join("\n"),
+    whole: lines.slice(start, at + 3).join("\n"),
+  };
+}
+
+async function purposeReason(f: Finding, root: string): Promise<string | undefined> {
+  const weakHash = WEAK_HASH.test(f.ruleId);
+  if (!weakHash && !WEAK_RANDOM.test(f.ruleId)) return undefined;
+  const ctx = await useContext(f, root);
+  if (!ctx) return undefined;
+  const text = ctx.near;
+  // HTTP Digest authentication (RFC 2617/7616) computes HA1/HA2 with MD5: the protocol fixes the hash.
+  if (weakHash && /realm/i.test(ctx.whole) && /\b(?:ha1|ha2|cnonce|nonce)\b/i.test(ctx.whole))
+    return "Part of HTTP Digest authentication, which the protocol (RFC 2617) defines with MD5; the server decides the algorithm. Lowered one level; prefer servers that offer SHA-256 Digest or another scheme.";
+  if (SECURITY_USE.test(text)) return undefined;
+  const use = (weakHash ? NON_SECURITY_HASH : NON_SECURITY_RANDOM).exec(text)?.[0];
+  if (!use) return undefined;
+  return weakHash
+    ? `Used for an identifier, not for protecting data (\`${use}\` here). Collisions can still matter if an attacker can choose the input. Lowered one level.`
+    : `Used for a non-secret value (\`${use}\` here), where predictability doesn't matter. Lowered one level; use crypto.getRandomValues/secrets if it ever guards anything.`;
+}
+
+/** Lower weak-hash and weak-random findings whose use is not security, saying what the use is. Mutates in place. */
+export async function applyPurpose(findings: Finding[], root: string): Promise<void> {
+  cache.clear();
+  for (const f of findings) {
+    if (f.category !== "code" || f.lowered) continue;
+    const reason = await purposeReason(f, root);
+    if (!reason) continue;
+    const lower = oneLower(f.severity);
+    if (lower === f.severity) continue;
+    f.lowered = { reason, originalSeverity: f.severity };
+    f.severity = lower;
+  }
+  cache.clear();
+}

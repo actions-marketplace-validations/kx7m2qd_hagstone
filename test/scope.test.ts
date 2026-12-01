@@ -4,8 +4,12 @@ import { pathScope } from "../src/core/scope.js";
 import { hiddenByScope, splitDevOnly } from "../src/scan.js";
 
 describe("pathScope", () => {
+  it("doesn't take a word that merely starts with mock for test data", () => {
+    expect(pathScope("src/mockingbird/index.ts")).toBe("prod");
+  });
+
   it("recognises JS and Python tests", () => {
-    for (const p of ["src/a.test.ts", "__tests__/x.js", "tests/test_api.py", "pkg/api_test.py", "conftest.py"]) {
+    for (const p of ["src/a.test.ts", "__tests__/x.js", "tests/test_api.py", "pkg/api_test.py", "conftest.py", "src/jobs/at-import/engine/mockResponses/initialize.ts", "api/mock-data/users.json"]) {
       expect(pathScope(p), p).toBe("test");
     }
   });

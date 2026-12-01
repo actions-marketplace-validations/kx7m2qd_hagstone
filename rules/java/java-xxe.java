@@ -54,4 +54,13 @@ class CommentsCache {
     // ok: java-xxe
     spf.newSAXParser().parse(in, new org.xml.sax.helpers.DefaultHandler());
   }
+
+  // Jenkins Symbol.java: secure processing set explicitly.
+  Document symbol(String markup) throws Exception {
+    DocumentBuilderFactory dbf = DocumentBuilderFactory.newInstance();
+    dbf.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+    // ok: java-xxe
+    DocumentBuilder db = dbf.newDocumentBuilder();
+    return db.parse(new java.io.ByteArrayInputStream(markup.getBytes()));
+  }
 }

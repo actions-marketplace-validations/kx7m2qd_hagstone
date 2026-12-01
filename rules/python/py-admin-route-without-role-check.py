@@ -47,3 +47,11 @@ class AdminAuditViewSet(viewsets.ReadOnlyModelViewSet):
 class OrderViewSet(viewsets.ModelViewSet):
     # ok: py-admin-route-without-role-check
     permission_classes = [IsAuthenticated]
+
+
+# ok: py-admin-route-without-role-check
+@routes.route("/api/admin/queries/outdated", methods=["GET"])
+@require_super_admin
+@login_required
+def outdated_queries():
+    return jsonify([])

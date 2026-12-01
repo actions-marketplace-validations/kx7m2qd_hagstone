@@ -9,6 +9,7 @@ import {
   parseNpmrc,
   parsePackageJson,
   parsePackageLock,
+  parsePnpmCatalogs,
   parsePyproject,
   parseRequirements,
 } from "../src/engines/pkgrisk/manifests.js";
@@ -79,6 +80,31 @@ describe("parsers", () => {
       ["fsevents", 14],
     ]);
     expect(refs.every((r) => r.direct && r.ecosystem === "npm")).toBe(true);
+  });
+
+  it("pnpm catalogs: `catalog:` takes the workspace's spec, aliases included", () => {
+    const catalogs = parsePnpmCatalogs(
+      [
+        "packages:",
+        "  - 'apps/*'",
+        "catalog:",
+        "  # TypeScript 7 under another name",
+        "  '@typescript/native': 'npm:typescript@7.0.2'",
+        "  lodash: ^4.17.21",
+        "  local-lib: workspace:*",
+        "catalogs:",
+        "  react18:",
+        "    react: ^18.3.1",
+        "",
+      ].join("\n"),
+    );
+    const text = JSON.stringify(
+      { dependencies: { "@typescript/native": "catalog:", lodash: "catalog:default", react: "catalog:react18", "local-lib": "catalog:", left: "catalog:" } },
+      null,
+      2,
+    );
+    // `left` isn't in any catalog: checked under its own name, as before.
+    expect(parsePackageJson(text, "package.json", catalogs).map((r) => r.name)).toEqual(["typescript", "lodash", "react", "left"]);
   });
 
   it("package-lock v3: nested node_modules, install scripts, direct vs transitive, non-registry entries", () => {
@@ -307,6 +333,22 @@ describe("runPkgrisk", () => {
   const PYPI = (n: string) => `https://pypi.org/pypi/${n}/json`;
   const pj = (deps: Record<string, string>) => JSON.stringify({ name: "app", dependencies: deps }, null, 2);
 
+  it("workspace packages: no registry findings; published ones aren't looked up, unpublished ones get the confusion check", async () => {
+    const dir = await project({
+      "packages/admin/package.json": JSON.stringify({ name: "@acme/admin", dependencies: { "@acme/core": "1.0.0" }, devDependencies: { "acme-test-utils": "1.0.0" } }),
+      "packages/core/package.json": JSON.stringify({ name: "@acme/core" }),
+      "packages/test-utils/package.json": JSON.stringify({ name: "acme-test-utils", private: true }),
+    });
+    // Someone registered the unpublished workspace name on npm.
+    const { fetch, calls } = fakeFetch({ [NPM("acme-test-utils")]: () => json(npmDoc(daysAgo(5))) });
+    const out = await runPkgrisk(dir, DEFAULT_IGNORES, opts(fetch));
+    expect(out.findings).toHaveLength(0);
+    expect(calls.some((c) => c.includes("core"))).toBe(false);
+    const warnings = out.warnings.join("\n");
+    expect(warnings).toMatch(/in this repository \(workspaces\), linked from the repo rather than installed from the registry: .*@acme\/core/);
+    expect(warnings).toMatch(/private package acme-test-utils .*also exists on the public registry: dependency-confusion risk/);
+  });
+
   it("404 on a direct dependency → critical pkg-nonexistent at the declaring line", async () => {
     const dir = await project({ "package.json": pj({ express: "^4", "react-hooks-ai-helper": "^1" }) });
     const { fetch } = fakeFetch({ [NPM("express")]: () => json(npmDoc(daysAgo(3000))) });
@@ -443,6 +485,25 @@ describe("runPkgrisk", () => {
     expect(out.warnings.join("\n")).not.toMatch(/@acme\/internal/);
   });
 
+  it("a look-alike inside the same npm scope is not a typosquat; one in another scope is", async () => {
+    const dir = await project({ "package.json": pj({ "@storybook/preact-vite": "^8", "@storybok/react": "^8" }) });
+    const out = await runPkgrisk(dir, DEFAULT_IGNORES, { ...opts(fakeFetch({}).fetch), offline: true });
+    expect(out.findings.filter((f) => f.ruleId === "pkg-typosquat").map((f) => f.dependency?.name)).toEqual(["@storybok/react"]);
+  });
+
+  it("a look-alike name first published years ago is an established package, not a typosquat", async () => {
+    // nprogress (2014) is one edit from `progress`; crossenv is a young look-alike of cross-env.
+    const dir = await project({ "package.json": pj({ nprogress: "^0.2", crossenv: "^7" }) });
+    const { fetch } = fakeFetch({
+      [NPM("nprogress")]: () => json(npmDoc(daysAgo(4000))),
+      [NPM("crossenv")]: () => json(npmDoc(daysAgo(20))),
+    });
+    const out = await runPkgrisk(dir, DEFAULT_IGNORES, opts(fetch));
+    expect(out.findings.filter((f) => f.ruleId === "pkg-typosquat").map((f) => f.dependency?.name)).toEqual(["crossenv"]);
+    // Named in the warning, so the user can check it: skipping is never silent.
+    expect(out.warnings.join("\n")).toMatch(/1 package with a name close to a popular one not reported as typosquat, .*: nprogress \(like progress\)/);
+  });
+
   it("registry unreachable is a warning, not a failure; offline rules still report", async () => {
     const dir = await project({ "package.json": pj({ crossenv: "^7", "some-lib": "^1" }) });
     const fetch: FetchLike = async () => {
@@ -482,6 +543,28 @@ describe("scan() wiring", () => {
 });
 
 describe("osv MAL- advisories", () => {
+  it("on a Yarn workspace package (0.0.0-use.local) become a dependency-confusion finding, not 'installed malware'", () => {
+    const findings = normalizeOsv("/repo", {
+      results: [
+        {
+          source: { path: "/repo/yarn.lock", type: "lockfile" },
+          packages: [
+            {
+              package: { name: "vitest-config", version: "0.0.0-use.local", ecosystem: "npm" },
+              vulnerabilities: [{ id: "MAL-2026-1487", summary: "Malicious code in vitest-config" }],
+              groups: [{ ids: ["MAL-2026-1487"] }],
+            },
+          ],
+        },
+      ],
+    });
+    expect(findings).toHaveLength(1);
+    expect(findings[0]).toMatchObject({ ruleId: "pkg-malicious-name-collision", severity: "high" });
+    expect(findings[0]!.message).toMatch(/not installed from the registry/);
+    expect(findings[0]!.message).toMatch(/dependency-confusion/);
+  });
+
+
   it("become critical pkg-known-malicious", () => {
     const findings = normalizeOsv("/repo", {
       results: [

@@ -1,7 +1,7 @@
 {
   "pass": true,
-  "recall": 1,
-  "detected": 20,
+  "recall": 0.95,
+  "detected": 19,
   "fixStillFlagged": 0,
   "total": 20,
   "thresholds": {
@@ -174,10 +174,8 @@
     {
       "id": "GHSA-88pr-878c-24wf",
       "rule": "js-path-traversal",
-      "detectedBy": [
-        "js-path-join-unchecked"
-      ],
-      "detected": true,
+      "detectedBy": [],
+      "detected": false,
       "fixStillFlagged": false
     },
     {

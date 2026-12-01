@@ -13,12 +13,20 @@ rules:
       owasp: ["A02:2021 - Cryptographic Failures"]
       confidence: high
       severity: high
-    patterns:
-      - pattern-either:
-          - pattern: javax.crypto.Cipher.getInstance("$ALG", ...)
-          - pattern: Cipher.getInstance("$ALG", ...)
-          - pattern: new javax.crypto.spec.SecretKeySpec($KEY, "$ALG")
-          - pattern: new SecretKeySpec($KEY, "$ALG")
-      - metavariable-regex:
-          metavariable: $ALG
-          regex: (?i)^((des|desede|tripledes|3des|rc2|rc4|arcfour|blowfish)(/.*)?|aes|(?!rsa)[^/]+/ecb(/.*)?)$
+    pattern-either:
+      # A transformation: a weak algorithm, ECB, or bare "AES" (which defaults to AES/ECB).
+      - patterns:
+          - pattern-either:
+              - pattern: javax.crypto.Cipher.getInstance("$ALG", ...)
+              - pattern: Cipher.getInstance("$ALG", ...)
+          - metavariable-regex:
+              metavariable: $ALG
+              regex: (?i)^((des|desede|tripledes|3des|rc2|rc4|arcfour|blowfish)(/.*)?|aes|(?!rsa)[^/]+/ecb(/.*)?)$
+      # A key spec only names the key's algorithm: "AES" there is right whatever the mode.
+      - patterns:
+          - pattern-either:
+              - pattern: new javax.crypto.spec.SecretKeySpec($KEY, "$ALG")
+              - pattern: new SecretKeySpec($KEY, "$ALG")
+          - metavariable-regex:
+              metavariable: $ALG
+              regex: (?i)^(des|desede|tripledes|3des|rc2|rc4|arcfour|blowfish)$

@@ -35,9 +35,20 @@ public class Mappers {
     Object payload;
   }
 
-  // ruleid: java-jackson-polymorphic-typing
-  @JsonTypeInfo(use = Id.MINIMAL_CLASS)
-  abstract static class Shape {}
+  static class Drawing {
+    // ruleid: java-jackson-polymorphic-typing
+    @JsonTypeInfo(use = Id.MINIMAL_CLASS)
+    java.io.Serializable shape;
+
+    // ruleid: java-jackson-polymorphic-typing
+    @JsonTypeInfo(use = Id.CLASS)
+    public Object getAttachment() { return null; }
+  }
+
+  // On a class (here a Spring Security style mixin) only subtypes of the class are accepted.
+  // ok: java-jackson-polymorphic-typing
+  @JsonTypeInfo(use = JsonTypeInfo.Id.CLASS)
+  abstract static class UserMixin {}
 
   // ok: java-jackson-polymorphic-typing
   @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "type")

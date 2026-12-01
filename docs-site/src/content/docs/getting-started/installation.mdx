@@ -8,11 +8,11 @@ import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
 ## Requirements
 
 - **Node.js 22 or newer.**
-- **Linux x64 or macOS on Apple silicon (arm64).** Hagstone downloads prebuilt, pinned engine binaries for these two platforms.
+- **Linux (x64, ARM64), macOS (Apple silicon, Intel) or Windows x64.** Hagstone downloads prebuilt, pinned engine binaries for these platforms and checks each one's SHA-256. CI installs, tests and scans on every one of them.
 - Network access on the first run, to download the engines.
 
 <Aside type="note" title="Other platforms">
-On **Windows**, run Hagstone inside WSL 2 (a Linux x64 environment). On **Linux arm64** or **Intel Macs** there are no pinned engine builds yet: install each engine at the exact version listed in [Engine versions](/docs/reference/engine-versions/) yourself and point Hagstone at it with `HAGSTONE_<ENGINE>_BIN` (for example `HAGSTONE_OPENGREP_BIN=/usr/local/bin/opengrep`). Hagstone can't verify those binaries, so every scan prints a warning saying so.
+Elsewhere (for example Windows on ARM, or FreeBSD) there are no pinned engine builds: install each engine at the exact version listed in [Engine versions](/docs/reference/engine-versions/) yourself and point Hagstone at it with `HAGSTONE_<ENGINE>_BIN` (for example `HAGSTONE_OPENGREP_BIN=/usr/local/bin/opengrep`). Hagstone can't verify those binaries, so every scan prints a warning saying so.
 </Aside>
 
 ## Install

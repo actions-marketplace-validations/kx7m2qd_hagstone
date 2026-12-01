@@ -33,7 +33,7 @@ Yes. Scan the root, or each service separately with `hagstone scan services/api`
 
 ### What about Windows?
 
-Use WSL 2. See [Installation](/docs/getting-started/installation/#requirements).
+It runs natively on Windows x64 (`npx hagstone scan .`); CI installs, tests and scans on Windows on every change. WSL 2 works too. See [Installation](/docs/getting-started/installation/#requirements).
 
 ### Does it fix findings?
 

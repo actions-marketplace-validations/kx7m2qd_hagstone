@@ -111,7 +111,7 @@ Image results upload under their own category (`hagstone-image:my-app`), so they
 
 ## Notes
 
-- Runs on **Linux x64** runners (`ubuntu-latest`).
+- The Action is tested on **Linux x64** runners (`ubuntu-latest`). Its own steps aren't yet tested on Windows or macOS runners; there, run the `hagstone` CLI directly, which CI tests on Linux, macOS and Windows.
 - Engine binaries are cached between runs and re-checked against their pinned SHA-256 on every run.
 - Findings whose path isn't a file in the checkout (packages inside an image, for example) are listed in the check run summary, because annotations and review comments can only point at repository files.
 - Inline `trivy:ignore` comments in the repository are not honoured. Use [`hagstone suppress`](/docs/guides/suppressing-findings/), so decisions are reviewed in one file.

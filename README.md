@@ -47,7 +47,7 @@ hagstone scan .
 ```
 
 The first run downloads the pinned engines into `~/.cache/hagstone`. Prebuilt engines exist for
-Linux x64 and macOS arm64.
+Linux (x64, ARM64), macOS (Apple silicon, Intel) and Windows x64.
 
 ## Usage
 

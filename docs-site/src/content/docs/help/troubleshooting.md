@@ -17,10 +17,9 @@ An engine failed or is missing, or a flag was wrong. The report's last lines nam
 
 ## Unsupported platform
 
-Pinned engine builds exist for **Linux x64** and **macOS arm64**.
+Pinned engine builds exist for **Linux** (x64, ARM64), **macOS** (Apple silicon, Intel) and **Windows x64**.
 
-- **Windows:** use WSL 2.
-- **Intel Mac, Linux arm64:** install each engine yourself at the version in [Engine versions](/docs/reference/engine-versions/), and set `HAGSTONE_<ENGINE>_BIN`. Or run Hagstone in a `linux/amd64` container.
+- **Anything else** (Windows on ARM, FreeBSD, …): install each engine yourself at the version in [Engine versions](/docs/reference/engine-versions/), and set `HAGSTONE_<ENGINE>_BIN`. Or run Hagstone in a `linux/amd64` container.
 
 ## No dependency findings, but I know there are vulnerable packages
 

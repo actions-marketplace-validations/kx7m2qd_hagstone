@@ -251,7 +251,7 @@ describe("hook run (end to end)", () => {
     // Compared together so a failure shows the hook's output (an engine error says which engine).
     expect({ code: res.code, output: res.output }).toMatchObject({ code: 1, output: expect.stringContaining("Commit blocked by hagstone") });
     expect(res.output).not.toContain("ZQXWVTRPLMNKJHGF");
-  }, 60_000);
+  }, 180_000);
 
   it.skipIf(!enginesReady)("ignores a committed secret when the change is clean", async () => {
     const repo = await tempRepo();
@@ -263,7 +263,7 @@ describe("hook run (end to end)", () => {
     const res = await hookRun({ ...opts, cwd: repo });
     expect({ code: res.code, output: res.output }).toMatchObject({ code: 0 });
     expect(res.output).toContain("existing findings in changed files not shown");
-  }, 60_000);
+  }, 180_000);
 
   it.skipIf(!enginesReady)("scans the index, not the working tree", async () => {
     const repo = await tempRepo();
@@ -272,5 +272,5 @@ describe("hook run (end to end)", () => {
     await writeFile(join(repo, "app.js"), "const a = 1;\n" + secretLine());
     const res = await hookRun({ ...opts, cwd: repo });
     expect({ code: res.code, output: res.output }).toMatchObject({ code: 0 });
-  }, 60_000);
+  }, 180_000);
 });

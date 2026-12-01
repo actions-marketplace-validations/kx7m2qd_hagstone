@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { redactSecret, redactStringLiterals, secretDigest } from "../src/core/finding.js";
 import { hasUnsafeChars, sanitizeForTerminal } from "../src/core/sanitize.js";
-import { download, enginePath, isInstalled, resolveEngine } from "../src/engines/install.js";
+import { download, enginePath, isInstalled, resolveEngine, tarCommand } from "../src/engines/install.js";
 import { loadIgnorePatterns } from "../src/core/ignore.js";
 import { describeError, normalizeOpengrep } from "../src/engines/opengrep.js";
 import { engineEnv, run } from "../src/engines/run.js";
@@ -278,5 +278,13 @@ describe("engine platforms", () => {
         if (a!.archive) expect(a!.archive.type).toBe(p.startsWith("win32") ? "zip" : "tar.gz");
       }
     }
+  });
+});
+
+describe("archive extraction on Windows", () => {
+  it("uses Windows' own tar.exe by full path, never the tar Git Bash puts first on PATH", () => {
+    expect(tarCommand("win32", { SystemRoot: "C:\\Windows" })).toBe("C:\\Windows\\System32\\tar.exe");
+    expect(tarCommand("win32", {})).toBe("C:\\Windows\\System32\\tar.exe");
+    expect(tarCommand("linux", { SystemRoot: "C:\\Windows" })).toBe("tar");
   });
 });

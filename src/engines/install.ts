@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { chmod, mkdir, mkdtemp, rename, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, win32 } from "node:path";
 import { ENGINES, binaryName, currentPlatform, type Artifact, type BinaryEngine as EngineName } from "./manifest.js";
 import { run } from "./run.js";
 
@@ -112,7 +112,7 @@ export async function installEngine(name: EngineName): Promise<string> {
       const archivePath = join(work, zip ? "artifact.zip" : "artifact.tar.gz");
       await writeFile(archivePath, bytes, { mode: 0o600 });
       // Zip archives are only pinned for Windows, whose built-in tar (bsdtar) reads them.
-      const { code, stderr } = await run("tar", [zip ? "-xf" : "-xzf", archivePath, "-C", work, "--", artifact.archive.member]);
+      const { code, stderr } = await run(tarCommand(), [zip ? "-xf" : "-xzf", archivePath, "-C", work, "--", artifact.archive.member]);
       if (code !== 0) throw new Error(`Extracting ${name}: ${stderr}`);
       staged = join(work, artifact.archive.member);
     } else {
@@ -149,4 +149,13 @@ export async function resolveEngine(name: EngineName, opts: { autoInstall: boole
     );
   }
   return installEngine(name);
+}
+
+/**
+ * Windows' own bsdtar (System32\tar.exe), by full path: under Git Bash, `tar` on PATH is GNU tar,
+ * which can't read zip files and takes `C:\...` for a remote host. Elsewhere, `tar` on PATH.
+ */
+export function tarCommand(platform: NodeJS.Platform = process.platform, env: NodeJS.ProcessEnv = process.env): string {
+  if (platform !== "win32") return "tar";
+  return win32.join(env.SystemRoot ?? env.windir ?? "C:\\Windows", "System32", "tar.exe");
 }

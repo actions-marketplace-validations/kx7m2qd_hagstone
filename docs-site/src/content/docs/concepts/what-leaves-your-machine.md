@@ -13,6 +13,7 @@ description: Every network request Hagstone makes, what's in it, and how to turn
 | Dependency vulnerabilities | Package names, versions and ecosystems from your manifests and lockfiles. | `api.osv.dev` | `--offline`, after `hagstone offline-db` (matched locally). |
 | Supply-chain checks | Names (and versions) of public npm and PyPI packages. | `registry.npmjs.org`, `pypi.org` | `--offline` |
 | Python license metadata | Python package names. | `pypi.org` | `--offline` |
+| Maven parent POMs and BOMs | Group, artifact and version of a public parent POM or imported BOM (`org.springframework.boot:spring-boot-dependencies:3.2.0`), to read the dependency versions it sets. Cached forever. Never a repository listed in your pom. | `repo1.maven.org` | `--offline` (uses the cache only) |
 | Offline vulnerability databases (`hagstone offline-db`) | Nothing about your packages. Whole-ecosystem archives. | `osv-vulnerabilities.storage.googleapis.com` | Only runs when you ask. |
 | Image vulnerability database | Nothing about your project. A database download. | Anchore | `--offline` uses the cached copy. |
 | Image pull (`--image`) | The image reference. | The image's registry | Scan a local `docker:` or `oci-archive:` image. |

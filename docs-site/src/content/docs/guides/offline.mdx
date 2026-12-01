@@ -13,6 +13,7 @@ import { Aside, Steps } from '@astrojs/starlight/components';
 | Dependency vulnerabilities (`osv-scanner`) | `api.osv.dev` | Package names and versions. | Matched against a local database instead. Nothing sent. |
 | Supply-chain checks (`pkgrisk`) | `registry.npmjs.org`, `pypi.org` | Package names and versions. | Registry lookups skipped. |
 | License check (`syft`) | `pypi.org` | Python package names. | Skipped. |
+| Maven versions set by a parent POM or BOM | `repo1.maven.org` | Group, artifact and version of the public parent POM or BOM. | Cached POMs only; versions they can't resolve are reported as not checked. |
 | `hagstone offline-db` | `osv-vulnerabilities.storage.googleapis.com` | Nothing about your packages: one database archive per ecosystem. | Not used during the scan. |
 | Image scans | Anchore's database server, and the image's registry | Database download; the image pull. | Cached database used. The image must be local (`docker:` or `oci-archive:`). |
 

@@ -1,5 +1,9 @@
 # Hagstone
 
+<p align="center">
+  <a href="https://hagstone.vercel.app"><img src="docs/media/hagstone-teaser.gif" width="480" alt="Hagstone in 15 seconds: your scanner found 640 issues, 5 are real; 0 bytes of your code leave the machine; npx hagstone scan ."></a>
+</p>
+
 Local-first application security scanner. One command runs SAST, dependency vulnerability, secret,
 supply-chain, infrastructure-as-code and license checks, and reports everything as a single list of findings.
 

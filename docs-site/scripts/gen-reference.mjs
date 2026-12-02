@@ -182,6 +182,24 @@ const VERIFY = {
 	unsigned: 'Upstream checksums file (no signature published)',
 };
 
+// "Linux (x64, ARM64), macOS (Apple silicon, Intel) and Windows x64", read from PLATFORMS in manifest.ts.
+function platformsText(src) {
+	const list = src.match(/export const PLATFORMS = \[([^\]]+)\]/)?.[1].match(/"([a-z0-9]+-[a-z0-9]+)"/g)?.map((x) => x.slice(1, -1));
+	if (!list?.length) throw new Error('gen-reference: no PLATFORMS parsed from manifest.ts');
+	const OS = { linux: 'Linux', darwin: 'macOS', win32: 'Windows' };
+	const ARCH = { linux: { x64: 'x64', arm64: 'ARM64' }, darwin: { arm64: 'Apple silicon', x64: 'Intel' }, win32: { x64: 'x64', arm64: 'ARM64' } };
+	const ORDER = { x64: 0, arm64: 1 };
+	const parts = Object.keys(OS).flatMap((os) => {
+		const archs = list.filter((p) => p.startsWith(`${os}-`)).map((p) => p.slice(os.length + 1));
+		if (os === 'darwin') archs.sort((a, b) => ORDER[b] - ORDER[a]);
+		else archs.sort((a, b) => ORDER[a] - ORDER[b]);
+		const names = archs.map((a) => ARCH[os][a] ?? a);
+		if (!names.length) return [];
+		return [names.length === 1 ? `${OS[os]} ${names[0]}` : `${OS[os]} (${names.join(', ')})`];
+	});
+	return parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}` : parts[0];
+}
+
 function enginesPage() {
 	const src = readFileSync(join(repo, 'src/engines/manifest.ts'), 'utf8');
 	const rows = [];
@@ -193,12 +211,13 @@ function enginesPage() {
 		rows.push(`| [${m[1]}](${url}) | ${m[2]} | ${what} | ${license} | ${VERIFY[kind] ?? kind ?? ''} |`);
 	}
 	if (!rows.length) throw new Error('gen-reference: no engines parsed from manifest.ts');
+	const platforms = platformsText(src);
 	return `---
 title: Engine versions
 description: The exact engine versions this release of Hagstone pins, and how each one is verified.
 ---
 
-Generated from [\`src/engines/manifest.ts\`](https://github.com/kx7m2qd/hagstone/blob/main/src/engines/manifest.ts) when these docs were built. Every binary is pinned by version **and** SHA-256 for Linux x64 and macOS arm64, and checked on every run. See [Engines and verification](/docs/concepts/engines/).
+Generated from [\`src/engines/manifest.ts\`](https://github.com/kx7m2qd/hagstone/blob/main/src/engines/manifest.ts) when these docs were built. Every binary is pinned by version **and** SHA-256 for ${platforms}, and checked on every run. See [Engines and verification](/docs/concepts/engines/).
 
 | Engine | Version | Used for | License | Verified in CI against |
 |---|---|---|---|---|

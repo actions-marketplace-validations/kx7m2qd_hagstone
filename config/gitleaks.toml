@@ -13,3 +13,47 @@ description = "hagstone default ignores"
 paths = [
   '''(?:^|/)(?:node_modules|\.git|dist|build|vendor|\.venv|venv|__pycache__|\.hagstone|\.next|\.nuxt|\.output|\.svelte-kit|\.turbo|\.vercel|\.netlify|\.parcel-cache|\.angular|\.cache|coverage|\.nyc_output|\.pytest_cache|\.mypy_cache|\.ruff_cache|\.tox)/''',
 ]
+
+# ---------------------------------------------------------------------------------------------------
+# Hardcoded database passwords. Gitleaks' built-in rules look for high-entropy values and provider
+# formats, so a short, guessable DB password (`$pass = 'welcome'`) slips through. These rules key on
+# where the value is used instead of what it looks like. Regexes only accept a literal value: an
+# environment lookup, `${VAR}` or a function call never matches. Placeholders, docs and templates
+# are filtered in src/engines/gitleaks.ts (DB_PASSWORD_RULES), where every drop is counted.
+
+# A password passed as a literal to a database connect call.
+[[rules]]
+id = "db-connect-hardcoded-password"
+description = "Database password written into a connect call."
+keywords = ["connect", "pdo", "mysqli", "sequelize", "pool", "client"]
+regex = '''(?i)(?:\b(?:mysqli_connect|mysql_p?connect)\s*\(\s*[^,()]*,\s*[^,()]*,\s*|\bmysqli_real_connect\s*\(\s*[^,()]*,\s*[^,()]*,\s*[^,()]*,\s*|\bnew\s+\\?(?:mysqli|PDO)\s*\(\s*[^,()]*,\s*[^,()]*,\s*|\bDriverManager\s*\.\s*getConnection\s*\(\s*[^,()]*,\s*[^,()]*,\s*|\bnew\s+Sequelize\s*\(\s*[^,(){}]*,\s*[^,(){}]*,\s*|\b(?:psycopg2?|pymysql|MySQLdb|mysql\.connector|pymssql|cx_Oracle|oracledb|asyncpg|aiomysql|aiopg|mariadb)\s*\.\s*(?:connect|create_pool|Connection|Connect)\s*\([^)]*?\b(?:password|passwd|pwd)\s*=\s*|\b(?:createConnection|createPool|createPoolCluster|new\s+(?:\w+\.)?(?:Pool|Client|Sequelize))\s*\(\s*\{[^}]*?\bpassword\s*:\s*)["'`]([^"'`$\s]{1,128})["'`]'''
+secretGroup = 1
+
+# A literal assigned to a variable, constant, key or `define()` whose name says it is a DB password:
+# `$g_db_pass = "..."`, `DB_PASSWORD = "..."`, `define('DB_PASSWORD', '...')`, `'db_pass' => '...'`.
+[[rules]]
+id = "db-password-variable"
+description = "Database password assigned as a literal."
+keywords = ["pass", "pwd"]
+regex = '''(?i)(?:\bdefine\s*\(\s*["'][a-z_]*(?:db|database|mysql|pg|postgres)_?(?:pass|password|passwd|pwd)["']\s*,\s*|[$"']?\b[a-z_]*?(?:db|database|mysql|mysqli|pgsql|postgres|postgresql|mongo|mongodb|sql|datasource)[a-z_]*?(?:pass|passwd|password|pwd)\b["']?\s*(?:=>|:|=)\s*)["'`]([^"'`$\s{}<>]{1,128})["'`]'''
+secretGroup = 1
+
+# The same in config files, where values are often unquoted: `DB_PASSWORD=...` in .env,
+# `spring.datasource.password=...`, `PGPASSWORD=...`, `db_password: ...` in YAML.
+[[rules]]
+id = "db-password-config"
+description = "Database password in a config file."
+keywords = ["pass", "pwd"]
+path = '''(?i)(?:^|/)(?:\.env(?:\.[\w-]+)?|[\w.-]+\.(?:env|properties|ini|cfg|conf|ya?ml|toml))$'''
+regex = '''(?im)^\s*["']?[\w.-]*?(?:db|database|datasource|mysql|postgres|postgresql|pg|mongo|mongodb|sql|jdbc)[\w.-]*?(?:pass|passwd|password|pwd)["']?\s*[:=]\s*["']?([^\s"'#,;{}$<>]{1,128})["']?\s*(?:#.*)?$'''
+secretGroup = 1
+
+# In a PHP file that is the database connection itself (config/db.php, db_connect.php,
+# *_db_connect.php), a plain `$pass` / `$password` is the DB password.
+[[rules]]
+id = "php-db-config-password"
+description = "Database password in a PHP connection file."
+keywords = ["$pass", "$pwd", "$dbpass"]
+path = '''(?i)(?:^|/)(?:db|database|dbconfig|db[_-]?config|db[_-]?conn\w*|conn|connect|connection|\w*[_-]db[_-]?conn\w*)\.(?:php|inc)$'''
+regex = '''(?i)\$(?:pass|passwd|password|pwd|dbpass|dbpassword)\s*=\s*["']([^"'$\s]{1,128})["']'''
+secretGroup = 1

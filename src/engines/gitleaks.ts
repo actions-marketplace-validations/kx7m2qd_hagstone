@@ -48,6 +48,42 @@ const MIGRATION_NAME =
 /** Keys a provider issues for browsers and apps to ship (PostHog project keys, Stripe publishable keys). */
 const PUBLISHABLE_KEY = /^(?:phc_|pk_(?:live|test)_)/;
 
+/**
+ * Our rules for hardcoded database passwords (config/gitleaks.toml). They match on where a value is
+ * used, not on how random it looks, so they need their own filters for what isn't a password.
+ */
+export const DB_PASSWORD_RULES = new Set([
+  "db-connect-hardcoded-password",
+  "db-password-variable",
+  "db-password-config",
+  "php-db-config-password",
+]);
+/** Connect-call hits are certain; a name that says "db password" is very likely. */
+const DB_CERTAIN_RULES = new Set(["db-connect-hardcoded-password"]);
+/** `MYSQL_ALLOW_EMPTY_PASSWORD: yes`, `MYSQL_RANDOM_ROOT_PASSWORD: "1"`: a switch, not a password. */
+const SWITCH_VALUE = /^(?:yes|no|true|false|on|off|0|1|y|n)$/i;
+/** `dbpass="(.*?)"` in a parser: a regex, not a password. */
+const PATTERN_VALUE = /\(\.\*|\.\*\?|\\[wdsS]|\[\^/;
+/** `password_here`, `<password>`, `ENC(...)` (Jasypt-encrypted), `%(DB_PASS)s`. */
+const DB_PLACEHOLDER = /_here$|^<.*>$|^ENC\(|^%\(|^\*+$|^\.{3}$/i;
+/** CI service containers: the database exists only for the length of the job. */
+const CI_CONFIG = /(?:^|\/)(?:\.github\/workflows\/|\.gitlab-ci\.ya?ml$|\.circleci\/|azure-pipelines\.ya?ml$|bitbucket-pipelines\.yml$|\.travis\.yml$|\.buildkite\/)/i;
+/** docker-compose and dev containers: the password of a local container the file itself creates. */
+const LOCAL_CONTAINER_FILE = /(?:^|\/)(?:(?:docker-)?compose[\w.-]*\.ya?ml|\.devcontainer\/[^/]+)$/i;
+/**
+ * Values docs and doc comments use as stand-ins (Sequelize's docs pass the word "password" as the
+ * password; Oracle's samples use scott/tiger). They are also real weak passwords, so they are lowered, not left out.
+ */
+const SAMPLE_PASSWORDS = new Set([
+  "password", "passwd", "pass", "secret", "tiger", "mypassword", "mysecretpassword", "yourpassword", "dbpassword",
+  "db_password", "db_pass", "pwd",
+]);
+/** Passwords people pick first: worth saying, because they are the first ones an attacker tries. */
+const COMMON_PASSWORDS = new Set([
+  "password", "passw0rd", "pass", "admin", "root", "toor", "secret", "welcome", "letmein", "changeme",
+  "123456", "12345678", "1234", "qwerty", "test", "default", "mysql", "postgres", "oracle", "tiger", "sa",
+]);
+
 /** The secret as text: itself, or its base64 decoding when that is readable ASCII. */
 function readable(secret: string): string {
   if (!/^[A-Za-z0-9+/=_-]{16,}$/.test(secret)) return secret;
@@ -97,6 +133,7 @@ export function notASecret(
     return "documentation";
   if (PUBLISHABLE_KEY.test(l.Secret))
     return "publishable key (issued to be public)";
+  if (DB_PASSWORD_RULES.has(l.RuleID)) return notADbPassword(l, path);
   if (!LOWER_CONFIDENCE_RULES.has(l.RuleID)) return undefined;
   if (UUID.test(l.Secret)) return "UUID (an identifier, not a credential)";
   if (MIGRATION_NAME.test(l.Secret)) return "migration name";
@@ -108,6 +145,18 @@ export function notASecret(
     )
   )
     return "placeholder value";
+  const file = path.slice(path.lastIndexOf("/") + 1);
+  if (DOC_FILE.test(file)) return "documentation";
+  if (TEMPLATE_FILE.test(file)) return "example or template file";
+  return undefined;
+}
+
+/** Why a database-password hit is not a credential someone could use, or undefined. */
+function notADbPassword(l: GitleaksLeak, path: string): string | undefined {
+  if (SWITCH_VALUE.test(l.Secret)) return "on/off setting, not a password";
+  if (PATTERN_VALUE.test(l.Secret)) return "pattern, not a password";
+  if (PLACEHOLDER.test(l.Secret) || DB_PLACEHOLDER.test(l.Secret)) return "placeholder value";
+  if (CI_CONFIG.test(path)) return "CI service database (exists only during the job)";
   const file = path.slice(path.lastIndexOf("/") + 1);
   if (DOC_FILE.test(file)) return "documentation";
   if (TEMPLATE_FILE.test(file)) return "example or template file";
@@ -159,7 +208,11 @@ export function normalizeGitleaks(
   leaks: GitleaksLeak[],
 ): Finding[] {
   const byValue = new Map<string, { leak: GitleaksLeak; hash: string }[]>();
+  const seen = new Set<string>();
   for (const l of leaks) {
+    const at = `${l.File}\0${l.StartLine}\0${l.Secret}`;
+    if (seen.has(at)) continue;
+    seen.add(at);
     const hash = secretDigest(l.Secret);
     byValue.set(hash, [...(byValue.get(hash) ?? []), { leak: l, hash }]);
   }
@@ -197,6 +250,7 @@ export function normalizeGitleaks(
 function toFinding(root: string, l: GitleaksLeak, secretHash: string): Finding {
   const path = toRelative(root, l.File);
   const redacted = redactSecret(l.Secret);
+  if (DB_PASSWORD_RULES.has(l.RuleID)) return dbFinding(path, l, secretHash, redacted);
   const generic = LOWER_CONFIDENCE_RULES.has(l.RuleID);
   return {
     id: fingerprint("gitleaks", l.RuleID, path, secretHash),
@@ -213,6 +267,44 @@ function toFinding(root: string, l: GitleaksLeak, secretHash: string): Finding {
         ? "low"
         : "high",
     confidence: generic ? "medium" : "high",
+    location: {
+      path,
+      startLine: l.StartLine,
+      endLine: l.EndLine,
+      startColumn: l.StartColumn,
+      snippet: l.Match.split(l.Secret).join(redacted),
+    },
+    cwe: ["CWE-798"],
+    owasp: ["A07:2021 - Identification and Authentication Failures"],
+  } satisfies Finding;
+}
+
+function dbFinding(path: string, l: GitleaksLeak, secretHash: string, redacted: string): Finding {
+  const local = LOCAL_CONTAINER_FILE.test(path);
+  const sample = SAMPLE_PASSWORDS.has(l.Secret.toLowerCase());
+  const common = COMMON_PASSWORDS.has(l.Secret.toLowerCase());
+  const message =
+    `A database password is written into ${local ? "this container setup file" : "the code"} (value: ${redacted}). ` +
+    (sample
+      ? "The value looks like a stand-in from an example, so this is rated low; if it is the real password, treat it as high. "
+      : common
+        ? "It is also a common default, so it is among the first passwords an attacker tries. "
+        : "") +
+    (local
+      ? "It sets the password of a container this file creates, so the risk is low if that container is only for local " +
+        "development; keep it out of any compose file used for staging or production. "
+      : "Anyone who can read the code or a copy of the build can log in to the database. ") +
+    "Load it from an environment variable or a secrets manager, then change the database password: " +
+    "removing it from the file is not enough if it was committed.";
+  return {
+    id: fingerprint("gitleaks", l.RuleID, path, secretHash),
+    category: "secret",
+    engine: "gitleaks",
+    ruleId: l.RuleID,
+    title: "Hardcoded database password",
+    message,
+    severity: local || sample ? "low" : "high",
+    confidence: DB_CERTAIN_RULES.has(l.RuleID) ? "high" : "medium",
     location: {
       path,
       startLine: l.StartLine,

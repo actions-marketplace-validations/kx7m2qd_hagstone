@@ -51,6 +51,19 @@ Code and dependency findings in test, example and dev-script code are hidden and
 
 Gitleaks' generic rule matches any long random-looking value next to a word like "key" or "token". Hagstone leaves out generic matches whose value is a UUID (an identifier), a placeholder (`change-me`, `your-key-here`, or base64 of one), or that sit in documentation (`.md`, `.rst`, `.txt`) or template files (`.env.example`, `*-sample.yml`). JWTs whose `exp` has passed, and JWTs in documentation (samples of the format), are left out too. A warning line counts what was left out. Stripe test-mode keys (`sk_test_`, `rk_test_`) are reported as low.
 
+### Hardcoded database passwords
+
+A short, guessable database password (`$pass = 'welcome'`) doesn't look random, so Gitleaks' built-in rules miss it. Hagstone adds rules that look at where a value is used instead:
+
+- a literal password in a connect call: PHP `mysqli_connect`, `new mysqli`, `new PDO`; Java `DriverManager.getConnection`; Python `psycopg2`, `pymysql`, `mysql.connector`, `oracledb` and similar; Node `createConnection`, `createPool`, `new Pool`, `new Client`, `new Sequelize`;
+- a literal assigned to a name that says it's a database password: `$g_db_pass`, `DB_PASSWORD`, `define('DB_PASSWORD', …)`, `'db_pass' => …`;
+- the same in config files, where values are often unquoted: `DB_PASSWORD=…` in `.env`, `spring.datasource.password=…`, `PGPASSWORD=…`;
+- a plain `$pass` or `$password` inside a PHP file that is the database connection (`config/db.php`, `db_connect.php`).
+
+Values read at run time (`getenv(…)`, `process.env.…`, `${DB_PASSWORD}`) never match. The same password in several files is one finding that names the other places.
+
+Left out, and counted in the warning line: on/off settings (`MYSQL_ALLOW_EMPTY_PASSWORD: yes`), regex patterns, placeholders (`password_here`, `<password>`, `ENC(…)`), passwords of CI service databases (`.github/workflows`, `.gitlab-ci.yml`: the database only exists during the job), documentation and template files. Reported as low, with the reason in the message: the password of a container a `docker-compose.yml` or `.devcontainer` file creates, and stand-in values from examples (`password`, `secret`, Oracle's `tiger`).
+
 ### IaC hardening
 
 Infrastructure checks that don't expose anything on their own are hidden. `--include-hardening` shows them. [Details](/docs/guides/infrastructure-as-code/#exposure-first-hardening-hidden).

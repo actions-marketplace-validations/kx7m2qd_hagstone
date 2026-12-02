@@ -163,8 +163,8 @@
       G.cx = parseFloat(cs.left); G.cy = parseFloat(cs.top);
       const holeR = wrap.offsetWidth * 0.112;
       G.r0 = holeR * 1.3;
-      const far = Math.hypot(Math.max(G.cx, innerWidth - G.cx), Math.max(G.cy, innerHeight - G.cy));
-      G.rEnd = far * 1.25;
+      // from the viewport alone, so it is right even while the pin still has its old size
+      G.rEnd = Math.hypot(innerWidth, innerHeight) * 1.25;
       for (const el of [veil, flare]) { el.style.setProperty('--cx', `${G.cx}px`); el.style.setProperty('--cy', `${G.cy}px`); }
       const dpr = Math.min(devicePixelRatio || 1, 2);
       vc.width = Math.round(innerWidth * dpr); vc.height = Math.round(innerHeight * dpr);
@@ -192,7 +192,6 @@
       vctx.beginPath(); vctx.arc(cx, cy, outer, 0, Math.PI * 2); vctx.fill();
     };
     drawVeil();
-    ScrollTrigger.addEventListener('refresh', drawVeil);
 
     // trace: a rail in the left gutter. Each step is a node on a card's edge, joined by rounded elbows,
     // so the line never crosses code. A glowing head rides the stroke as it draws.
@@ -223,8 +222,10 @@
       const pt = seg.getPointAtLength(len * (1 - o));
       head.setAttribute('cx', pt.x); head.setAttribute('cy', pt.y);
     };
+    // refreshInit runs while the pinned stage still has its old inline width, so the stone's position
+    // read there is stale after a resize. Read it again once the pin is rebuilt, then redraw the veil.
     ScrollTrigger.addEventListener('refreshInit', geom);
-    ScrollTrigger.addEventListener('refresh', paths);
+    ScrollTrigger.addEventListener('refresh', () => { geom(); drawVeil(); paths(); });
 
     const caps = $$('.cap');
     const lineH = () => $('.f3 .l:not(.bad):not(.good)').offsetHeight || 24;

@@ -28,6 +28,8 @@ export function toSarif(result: ScanResult): object {
   for (const f of result.findings) if (!rules.has(ruleKey(f))) rules.set(ruleKey(f), f);
   const ruleIndex = new Map([...rules.keys()].map((k, i) => [k, i]));
 
+  const notChecked = result.engines.flatMap((e) => (e.ok ? (e.unchecked ?? []) : []));
+
   return {
     $schema: "https://json.schemastore.org/sarif-2.1.0.json",
     version: "2.1.0",
@@ -69,15 +71,21 @@ export function toSarif(result: ScanResult): object {
           },
         },
         // Findings the baseline hides are left out entirely (GitHub doesn't document SARIF
-        // `suppressions`), so their alerts close; the counts go here for the job summary.
-        ...(result.baseline
+        // `suppressions`), so their alerts close; the counts go here for the job summary, with
+        // what the scan could not check.
+        ...(result.baseline || notChecked.length
           ? {
               properties: {
                 hagstone: {
-                  baselined: result.baseline.baselined,
-                  suppressed: result.baseline.suppressed,
-                  resurfaced: result.baseline.resurfaced,
-                  ...(result.baseline.stale ? { stale: result.baseline.stale.length } : {}),
+                  ...(result.baseline
+                    ? {
+                        baselined: result.baseline.baselined,
+                        suppressed: result.baseline.suppressed,
+                        resurfaced: result.baseline.resurfaced,
+                        ...(result.baseline.stale ? { stale: result.baseline.stale.length } : {}),
+                      }
+                    : {}),
+                  ...(notChecked.length ? { notChecked } : {}),
                 },
               },
             }

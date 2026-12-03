@@ -35,7 +35,7 @@ function finding(over: Partial<Finding> & { id: string; path: string; line: numb
   } as Finding;
 }
 
-const sarifOf = (fs: Finding[]) => toSarif({ findings: fs } as any);
+const sarifOf = (fs: Finding[]) => toSarif({ findings: fs, engines: [] } as any);
 
 function item(id: string, path: string, line: number, severity: ReportItem["severity"] = "high"): ReportItem {
   return { id, ruleId: "r", title: "t", severity, message: "m", path, line };

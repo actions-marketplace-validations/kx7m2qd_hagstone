@@ -37,6 +37,7 @@ out.push("## Hagstone security scan", "");
 const verdict = code === "0" ? "✅ Passed" : code === "1" ? "❌ Failed: findings at or above the fail-on level" : `⚠️ Scan error (exit ${code})`;
 out.push(`**${verdict}** · ${results.length} finding${results.length === 1 ? "" : "s"}`, "");
 const b = run.properties?.hagstone;
+for (const n of b?.notChecked ?? []) out.push(`⚠️ Not checked: ${cell(n)}`, "");
 if (b && (b.baselined || b.suppressed || b.resurfaced || b.stale)) {
   const parts = [];
   if (b.baselined) parts.push(`${b.baselined} baselined`);

@@ -2,7 +2,7 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { resolve as resolvePath } from "node:path";
 import { parseArgs } from "node:util";
-import { isWorkspaceFile, itemsFromSarif, report } from "./action/github.js";
+import { isWorkspaceFile, itemsFromSarif, notCheckedFromSarif, report } from "./action/github.js";
 import { baselineCreate, baselinePrune, suppress, type CommandResult } from "./commands/baseline.js";
 import { gateSeverity, SEVERITY_ORDER, severityAtLeast, type EngineName, type Severity } from "./core/finding.js";
 import { enginePath, installEngine, isInstalled, resolveEngine } from "./engines/install.js";
@@ -404,12 +404,14 @@ async function cmdActionReport(args: string[]): Promise<number> {
     process.stdout.write("::notice::Hagstone: no GitHub token or repository; skipping check run and PR comments.\n");
     return 0;
   }
+  const sarif: unknown = JSON.parse(await readFile(values.sarif, "utf8"));
   const event = env.GITHUB_EVENT_PATH ? JSON.parse(await readFile(env.GITHUB_EVENT_PATH, "utf8").catch(() => "{}")) : {};
   await report({
     ctx: { api: env.GITHUB_API_URL ?? "https://api.github.com", repo: env.GITHUB_REPOSITORY, token: env.HAGSTONE_GITHUB_TOKEN, fetch },
     event,
     sha: env.GITHUB_SHA ?? "",
-    items: itemsFromSarif(JSON.parse(await readFile(values.sarif, "utf8")), values.prefix),
+    items: itemsFromSarif(sarif, values.prefix),
+    notChecked: notCheckedFromSarif(sarif),
     exitCode: Number(values["exit-code"]),
     checkRun: values["check-run"] === "true",
     prComments: values["pr-comments"] === "true",

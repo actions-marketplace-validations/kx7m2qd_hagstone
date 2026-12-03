@@ -6,6 +6,7 @@ import { DEFAULT_IGNORES, gitIgnoredPatterns, isIgnored, loadIgnorePatterns } fr
 import { applyContext } from "./core/context.js";
 import { applyGuards, applyPurpose } from "./core/guards.js";
 import { pathScope } from "./core/scope.js";
+import { unruledSources } from "./core/unruled.js";
 import { runGitleaks } from "./engines/gitleaks.js";
 import { runImageScan } from "./engines/grype.js";
 import { overrideVar, resolveEngine } from "./engines/install.js";
@@ -190,6 +191,11 @@ export async function scan(target: string, opts: ScanOptions = {}): Promise<Scan
       ...(o.out.unchecked?.length ? { unchecked: o.out.unchecked } : {}),
     });
   }
+
+  // Code in a language without rules was never looked at: say so, as for anything else not checked.
+  const code = statuses.find((s) => s.engine === "opengrep" && s.ok);
+  const unruled = code && (await unruledSources(root, [...ignores, ...gitIgnored], opts.includeTests ?? false));
+  if (code && unruled) code.unchecked = [...(code.unchecked ?? []), unruled];
 
   let kept = dedupe(findings);
   for (const f of kept) {

@@ -301,6 +301,7 @@ export function createTools(rootArg: string, deps: ToolDeps = {}): Tool[] {
       last = new Map(result.findings.map((f) => [f.id, f]));
       const shown = result.findings.slice(0, limit);
       const failed = result.engines.filter((e) => !e.ok).map((e) => `${e.engine}: ${e.error ?? "failed"}`);
+      const notChecked = result.engines.flatMap((e) => (e.ok ? (e.unchecked ?? []) : []));
       return {
         root,
         scope: mode,
@@ -310,6 +311,7 @@ export function createTools(rootArg: string, deps: ToolDeps = {}): Tool[] {
         findings: shown.map(brief),
         ...(result.ignores.length ? { hagstoneignore: result.ignores } : {}),
         ...(failed.length ? { engine_errors: failed } : {}),
+        ...(notChecked.length ? { not_checked: notChecked } : {}),
         ...(result.warnings.length || notes.length ? { warnings: [...notes, ...result.warnings] } : {}),
         ...(result.hiddenInTests ? { hidden_in_tests: result.hiddenInTests } : {}),
         ...(result.hiddenDevDeps ? { hidden_dev_only_dependencies: result.hiddenDevDeps } : {}),

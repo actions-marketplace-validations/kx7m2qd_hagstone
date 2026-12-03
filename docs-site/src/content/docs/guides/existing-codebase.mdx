@@ -69,7 +69,7 @@ hagstone baseline prune
 git add .hagstone/baseline.json && git commit -m "Prune Hagstone baseline"
 ```
 
-`prune` removes entries for findings that are gone, and re-attaches entries whose code moved.
+`prune` removes entries for findings that are gone, and re-attaches entries whose code moved. It keeps entries for anything the scan couldn't fully check or that `.hagstoneignore` skips, and it looks at what a default scan hides (dev-only dependencies, gitignored files), so hiding a finding never counts as fixing it.
 
 ## Refresh the baseline
 

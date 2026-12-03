@@ -208,6 +208,19 @@ export interface Applied {
 }
 
 /**
+ * Whether an entry that matched nothing may only look fixed: its engine ran out of time on that file, or
+ * couldn't check some dependencies. Such an entry is not stale.
+ */
+export function maybeUnchecked(
+  entry: BaselineEntry,
+  engines: ReadonlyArray<{ engine: string; partial?: string[]; unchecked?: string[] }>,
+): boolean {
+  return engines.some(
+    (e) => e.engine === entry.engine && (e.partial?.includes(entry.path) || (entry.category === "dependency" && !!e.unchecked?.length)),
+  );
+}
+
+/**
  * Apply a baseline to the findings that will be reported (`visible`). `hidden` findings (e.g. test code
  * hidden by scope) are matched too, only so their entries don't look stale.
  */

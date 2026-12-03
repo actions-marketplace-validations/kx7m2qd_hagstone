@@ -249,7 +249,7 @@ async function cmdSbom(args: string[]): Promise<number> {
   if (positionals.length > 1 || (values.image && positionals.length))
     fail(`usage: ${TOOL_NAME} sbom [path] [--image <ref>] [--format cyclonedx|spdx] [--output <file>] [--offline]`);
   const root = resolvePath(positionals[0] ?? ".");
-  const bin = await resolveEngine("syft", { autoInstall: !values["no-install"] });
+  const bin = await resolveEngine("syft", { autoInstall: !values.offline && !values["no-install"] });
   const ignores = values.image ? [] : await loadIgnorePatterns(root);
   const sbom = await runSyft(bin, root, ignores, { format, offline: values.offline, image: values.image });
   if (values.output) {

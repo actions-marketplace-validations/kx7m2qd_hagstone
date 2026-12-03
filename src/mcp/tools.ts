@@ -21,8 +21,9 @@ const MAX_LIMIT = 200;
 const MAX_FILE_BYTES = 2 * 1024 * 1024;
 const CODE_ENGINES: EngineName[] = ["opengrep", "gitleaks", "trivy"];
 const DEP_ENGINES: EngineName[] = ["osv-scanner", "pkgrisk", "syft"];
+/** Files that declare or lock dependencies: when one changes, the dependency engines run on the whole project. */
 const MANIFEST =
-  /^(package\.json|package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?|requirements[^/]*\.txt|pyproject\.toml|Pipfile(\.lock)?|poetry\.lock|uv\.lock|setup\.py|setup\.cfg)$/;
+  /^(package\.json|package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?|requirements[^/]*\.txt|pyproject\.toml|Pipfile(\.lock)?|poetry\.lock|uv\.lock|pdm\.lock|pylock[^/]*\.toml|setup\.py|setup\.cfg|pom\.xml|[^/]*\.gradle(\.kts)?|[^/]*gradle\.lockfile|libs\.versions\.toml|verification-metadata\.xml|go\.mod|go\.sum|Cargo\.(toml|lock)|Gemfile(\.lock)?|gems\.locked|[^/]*\.gemspec|composer\.(json|lock)|packages\.lock\.json|packages\.config|[^/]*\.(cs|fs|vb)proj|pubspec\.(yaml|lock)|mix\.(exs|lock)|conan\.lock|renv\.lock)$/;
 
 export interface ToolDeps {
   /** Replaces the real scanner (tests). */
@@ -250,6 +251,7 @@ export function createTools(rootArg: string, deps: ToolDeps = {}): Tool[] {
             const r = await runScan(dest, {
               engines: codeEngines,
               reachability: false,
+              offline,
               ignoreFile: join(root, ".hagstoneignore"),
               includeTests,
               baseline: defaultBaselinePath(root),

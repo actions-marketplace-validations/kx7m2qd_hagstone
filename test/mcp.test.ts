@@ -202,6 +202,15 @@ describe("scan tool", () => {
     expect(body.warnings[0]).toMatch(/dependency manifest changed/);
   });
 
+  it.each(["pom.xml", "build.gradle.kts", "go.mod", "Cargo.lock", "app/Gemfile.lock"])("a changed %s runs the dependency engines too", async (name) => {
+    const dir = await repo();
+    await mkdir(join(dir, "app"), { recursive: true });
+    await writeFile(join(dir, name), "x");
+    const { calls } = await scanVia(dir, { offline: true });
+    expect(calls.at(-1)!.opts.engines).toContain("osv-scanner");
+    expect(calls.map((c) => c.opts.offline)).toEqual(calls.map(() => true));
+  });
+
   it("nothing changed: no engine runs", async () => {
     const dir = await repo();
     const { body, calls } = await scanVia(dir, {});

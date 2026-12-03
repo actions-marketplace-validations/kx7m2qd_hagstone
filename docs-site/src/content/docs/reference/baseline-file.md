@@ -72,6 +72,8 @@ A matched finding is reported again, with the reason, and counts toward `--fail-
 
 An entry that matches no finding is stale (the finding was fixed). Stale entries are reported as a warning, never a failure, and only after a complete scan. `hagstone baseline prune` removes them.
 
+An entry isn't treated as stale if its file was only partly checked, or if it's a dependency entry and some dependencies couldn't be checked: it may not be fixed.
+
 ## In reports
 
 - **Text:** one line such as `214 baselined, 3 suppressed not shown; --no-baseline to show`.

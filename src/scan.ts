@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { join, relative, resolve, sep } from "node:path";
-import { applyBaseline, BASELINE_FILE, defaultBaselinePath, loadBaseline, today, type BaselineSummary } from "./core/baseline.js";
+import { applyBaseline, BASELINE_FILE, defaultBaselinePath, loadBaseline, maybeUnchecked, today, type BaselineSummary } from "./core/baseline.js";
 import { dedupe, sortFindings, type EngineName, type Finding } from "./core/finding.js";
 import { DEFAULT_IGNORES, gitIgnoredPatterns, isIgnored, loadIgnorePatterns } from "./core/ignore.js";
 import { applyContext } from "./core/context.js";
@@ -130,7 +130,8 @@ export async function scan(target: string, opts: ScanOptions = {}): Promise<Scan
   // they understand.
   const gitIgnored = opts.includeGitignored ? [] : await gitIgnoredPatterns(root);
   const engines = opts.engines ?? ALL_ENGINES;
-  const autoInstall = opts.autoInstall ?? true;
+  // Offline means nothing goes over the network, engine downloads included.
+  const autoInstall = !opts.offline && (opts.autoInstall ?? true);
 
   const policyPath = opts.licensePolicy ? resolve(opts.licensePolicy) : join(root, LICENSE_POLICY_FILE);
   const license = engines.includes("syft") ? await loadLicensePolicy(policyPath) : undefined;
@@ -239,7 +240,7 @@ export async function scan(target: string, opts: ScanOptions = {}): Promise<Scan
       // Staleness needs every engine to have looked at the whole tree.
       const full = !opts.partial && ALL_ENGINES.every((e) => engines.includes(e)) && statuses.every((s) => s.ok);
       const stale = full
-        ? a.unmatchedEntries.map((e) => ({ id: e.id, kind: e.kind, ruleId: e.ruleId, path: e.path }))
+        ? a.unmatchedEntries.filter((e) => !maybeUnchecked(e, statuses) && !isIgnored(e.path, ignores)).map((e) => ({ id: e.id, kind: e.kind, ruleId: e.ruleId, path: e.path }))
         : undefined;
       baseline = {
         file: shown,
@@ -308,7 +309,7 @@ export function anchorToDockerfile(findings: Finding[], path: string, text: stri
  * database. One finding per source package version, like dependency findings for a directory.
  */
 export async function scanImage(image: string, opts: ImageScanOptions = {}): Promise<ScanResult> {
-  const autoInstall = opts.autoInstall ?? true;
+  const autoInstall = !opts.offline && (opts.autoInstall ?? true);
   const started = Date.now();
   const warnings: string[] = [];
   for (const engine of ["syft", "grype"] as const) {

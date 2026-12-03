@@ -46,7 +46,7 @@ If a `pre-commit` hook already exists, `install` refuses and says so. `hagstone 
 | **Scanned** | The staged content (the git index), not your working tree, so `git add -p` works as you'd expect. |
 | **Engines** | Opengrep (code) and Gitleaks (secrets). Dependency checks need the network and belong in CI. |
 | **Reported** | Only findings on lines this commit adds. A count of other findings in the changed files is printed as one line. |
-| **Blocks** | Any secret, at any severity. Any other finding at or above `--fail-on` (default `high`). |
+| **Blocks** | Any secret, at any severity. Any other finding at or above `--fail-on` (default `high`), compared the same way as `hagstone scan`: a finding shown lower for context counts at its original severity. |
 | **Skips** | Deleted files, binary files, submodules and symlinks, and anything in [`.hagstoneignore`](/docs/guides/ignoring-paths/) as staged. |
 
 Staged files are copied to a private temporary folder for the scan and deleted afterwards.

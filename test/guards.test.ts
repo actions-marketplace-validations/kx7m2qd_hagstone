@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Finding } from "../src/core/finding.js";
-import { applyGuards } from "../src/core/guards.js";
+import { applyCertificateChecks, applyGuards } from "../src/core/guards.js";
 
 const finding = (ruleId: string, path: string, line: number, snippet: string): Finding => ({
   id: `${ruleId}:${path}:${line}`,
@@ -251,5 +251,43 @@ def redirect_view(request):
     const f = finding("java-path-traversal", "Upload.java", 15, "return Paths.get(requestedPath);");
     await applyGuards([f], root);
     expect(f.lowered).toBeUndefined();
+  });
+});
+
+describe("TLS verification off, with the result read afterwards", () => {
+  let root: string;
+  const off = "tls.connect({ host, rejectUnauthorized: false })";
+  const run = async (source: string, snippet = off) => {
+    await writeFile(join(root, "a.ts"), source);
+    const f = finding("js-tls-verification-disabled", "a.ts", 1, snippet);
+    await applyCertificateChecks([f], root);
+    return f;
+  };
+  beforeAll(async () => {
+    root = await mkdtemp(join(tmpdir(), "hagstone-tls-"));
+  });
+  afterAll(async () => {
+    await rm(root, { recursive: true, force: true });
+  });
+
+  it("lowers it and quotes the line that reads the result", async () => {
+    const f = await run(`const socket = ${off};\nconst trusted = socket.authorized;\n`);
+    expect(f.severity).toBe("low");
+    expect(f.lowered?.originalSeverity).toBe("medium");
+    expect(f.lowered?.reason).toContain("a.ts:2");
+  });
+
+  it("keeps it when nothing reads the result", async () => {
+    for (const source of [
+      `const socket = ${off};\n`,
+      `const socket = ${off};\n// TODO: check socket.authorized\n`,
+      `const socket = ${off};\nlog("socket.authorized");\nif (user.authorized) go();\n`,
+    ])
+      expect((await run(source)).severity).toBe("medium");
+  });
+
+  it("keeps the process-wide switch, which no single check covers", async () => {
+    const f = await run(`process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0";\nconst t = socket.authorized;\n`, 'process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0"');
+    expect(f.severity).toBe("medium");
   });
 });

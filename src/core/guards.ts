@@ -321,6 +321,39 @@ async function purposeReason(f: Finding, root: string): Promise<string | undefin
     : `Used for a non-secret value (\`${use}\` here), where predictability doesn't matter. Lowered one level; use crypto.getRandomValues/secrets if it ever guards anything.`;
 }
 
+/** The result of the handshake, read from a TLS connection: `socket.authorized`, `err = sock.authorizationError`. */
+const CERT_RESULT = /\.authorizationError\b|\b[\w$]*(?:[sS]ocket|[sS]ock|[cC]onn(?:ection)?|[cC]lient|tls|TLS|Tls)\.authorized\b/;
+
+/**
+ * `rejectUnauthorized: false` lets the handshake finish so the code can judge the certificate itself:
+ * certificate checkers, and servers that treat a client certificate as optional. Returns the line that
+ * reads the result. Comments don't count.
+ */
+async function certificateCheck(f: Finding, root: string): Promise<string | undefined> {
+  if (f.ruleId !== "js-tls-verification-disabled" || !/rejectUnauthorized/.test(f.location.snippet ?? "")) return undefined;
+  const abs = isAbsolute(f.location.path) ? f.location.path : join(root, f.location.path);
+  const lines = (await linesOf(abs)) ?? [];
+  const at = lines.findIndex((l) => !/^\s*(?:\/\/|\/?\*)/.test(l) && CERT_RESULT.test(code(l).replace(/\/\/.*$/, "")));
+  return at < 0 ? undefined : `\`${lines[at]!.trim().slice(0, MAX_REASON_SNIPPET)}\` (${f.location.path}:${at + 1})`;
+}
+
+/** Lower TLS findings in a file that reads whether the certificate was accepted. Mutates in place. */
+export async function applyCertificateChecks(findings: Finding[], root: string): Promise<void> {
+  cache.clear();
+  for (const f of findings) {
+    if (f.category !== "code" || f.lowered) continue;
+    const check = await certificateCheck(f, root);
+    const lower = oneLower(f.severity);
+    if (!check || lower === f.severity) continue;
+    f.lowered = {
+      reason: `This file reads whether the certificate was accepted: ${check}. Lowered one level; confirm that this connection's result is checked before anything secret is sent or anything received is trusted.`,
+      originalSeverity: f.severity,
+    };
+    f.severity = lower;
+  }
+  cache.clear();
+}
+
 /** Lower weak-hash and weak-random findings whose use is not security, saying what the use is. Mutates in place. */
 export async function applyPurpose(findings: Finding[], root: string): Promise<void> {
   cache.clear();

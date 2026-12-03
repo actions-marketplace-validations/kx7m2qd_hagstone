@@ -80,6 +80,24 @@ One finding per package to upgrade, not one per advisory. For container images, 
 
 Once you've [baselined](/docs/guides/existing-codebase/), only new findings, and old ones that got worse, are reported.
 
+### Commands in maintenance scripts
+
+A shell command built from values in a top-level `extra/`, `release/`, `.release/` or `ci/` folder (or one at a monorepo package's root) is shown one level lower, with the reason: such commands are usually built from the maintainer's own input. `--fail-on` still uses the original severity.
+
+## A shorter report: `--brief`
+
+Optional, and new after version 0.7.0. By default the text report lists every finding it shows.
+
+```sh
+hagstone scan . --brief
+```
+
+With `--brief`, code findings that are **medium or lower** and come from a rule that isn't `high` confidence are counted by severity and type instead of listed one by one. Always listed: every critical and high finding, findings that came back from your baseline, and secrets, dependencies, infrastructure and licenses.
+
+It changes only the text report. JSON, SARIF and the exit code cover every finding, and the report says how many of the counted ones are at or above `--fail-on`.
+
+A counted finding can still be real, so read the full report before a release. We're trying `--brief` as an option first: if it folded something you needed, [open an issue](https://github.com/kx7m2qd/hagstone/issues).
+
 ## See everything
 
 ```sh

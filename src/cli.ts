@@ -28,6 +28,10 @@ Usage:
       --format text|json|sarif     Output format (default: text)
       --output <file>              Write the report to a file instead of stdout
       --fail-on <severity|none>    Exit 1 if a finding is at least this severe (default: high)
+      --brief                      Shorter text report: medium and lower code findings from less
+                                   certain rules are counted by type instead of listed. Critical
+                                   and high are always listed. JSON, SARIF and the exit code
+                                   always cover everything.
       --engines <list>             Comma-separated subset of: ${ALL_ENGINES.join(", ")}
       --no-install                 Do not auto-install missing engines
       --offline                    Send nothing over the network. Dependency vulnerabilities are
@@ -150,6 +154,7 @@ async function cmdScan(args: string[]): Promise<number> {
       output: { type: "string" },
       "fail-on": { type: "string", default: "high" },
       engines: { type: "string" },
+      brief: { type: "boolean", default: false },
       "no-install": { type: "boolean", default: false },
       offline: { type: "boolean", default: false },
       "reachable-only": { type: "boolean", default: false },
@@ -202,7 +207,12 @@ async function cmdScan(args: string[]): Promise<number> {
       ? JSON.stringify(result, null, 2)
       : format === "sarif"
         ? JSON.stringify(toSarif(result), null, 2)
-        : toText(result, { color: !values.output && process.stdout.isTTY === true });
+        : toText(result, {
+            color: !values.output && process.stdout.isTTY === true,
+            brief: values.brief,
+            failOn: failOn as Severity | "none",
+            trustReachability: values["trust-reachability"],
+          });
 
   if (values.output) {
     await writeFile(values.output, report + "\n");

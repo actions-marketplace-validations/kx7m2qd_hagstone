@@ -1,4 +1,4 @@
-import { SEVERITY_ORDER, type Severity } from "../core/finding.js";
+import { gateSeverity, severityAtLeast, SEVERITY_ORDER, type Finding, type Severity } from "../core/finding.js";
 import { sanitizeForTerminal as safe } from "../core/sanitize.js";
 import type { ScanResult } from "../scan.js";
 
@@ -32,7 +32,26 @@ function clip(s: string, max: number): string {
   return `${(space > max * 0.6 ? cut.slice(0, space) : cut).replace(/[\s.,;:]+$/, "")}…`;
 }
 
-export function toText(result: ScanResult, opts: { color: boolean }): string {
+/**
+ * Medium and lower code findings from rules that are right less often. With `--brief`, the text
+ * report counts them instead of listing each one. Critical and high findings are always listed whatever the confidence
+ * (missing auth checks and SSRF are medium-confidence rules), as are ones that came back.
+ * Only the text report does this: JSON, SARIF and the exit code cover every finding.
+ */
+function lessSure(f: Finding): boolean {
+  return f.category === "code" && f.confidence !== undefined && f.confidence !== "high" && !severityAtLeast(f.severity, "high") && !f.resurfaced;
+}
+
+export interface TextOptions {
+  color: boolean;
+  /** Count the less certain medium and low code findings by type instead of listing them. */
+  brief?: boolean;
+  /** The `--fail-on` threshold, to say when a counted finding is why the scan fails. */
+  failOn?: Severity | "none";
+  trustReachability?: boolean;
+}
+
+export function toText(result: ScanResult, opts: TextOptions): string {
   const c = (code: string, s: string) => (opts.color ? `${code}${s}${RESET}` : s);
   const lines: string[] = [];
 
@@ -41,8 +60,10 @@ export function toText(result: ScanResult, opts: { color: boolean }): string {
   const folded = result.findings.filter(devOnly);
 
   // Every string from a finding is untrusted (it can come from the scanned code).
+  const counted = opts.brief ? result.findings.filter(lessSure) : [];
+  const skip = new Set(counted);
   for (const f of result.findings) {
-    if (devOnly(f)) continue;
+    if (devOnly(f) || skip.has(f)) continue;
     const where = safe(`${f.location.path}:${f.location.startLine}`);
     lines.push(`${c(COLOR[f.severity], f.severity.toUpperCase().padEnd(8))} ${c(BOLD, safe(f.title))}`);
     lines.push(`         ${where}  ${c(DIM, safe(`${f.engine}/${f.ruleId}${f.cwe.length ? "  " + f.cwe.join(",") : ""}`))}`);
@@ -72,6 +93,22 @@ export function toText(result: ScanResult, opts: { color: boolean }): string {
       const fix = d.fixedVersions[0] ? ` → ${d.fixedVersions[0]}` : "";
       lines.push(`         ${c(COLOR[f.severity], f.severity.padEnd(8))} ${safe(`${d.name} ${d.version}${fix}`)}  ${c(DIM, safe(f.location.path))}`);
     }
+    lines.push("");
+  }
+
+  if (counted.length) {
+    const one = counted.length === 1;
+    lines.push(c(BOLD, `${counted.length} more code ${one ? "finding" : "findings"} Hagstone is less sure of`) + c(DIM, " (run without --brief to list them):"));
+    const groups = new Map<string, Finding[]>();
+    for (const f of counted) groups.set(`${f.severity}\0${f.title}`, [...(groups.get(`${f.severity}\0${f.title}`) ?? []), f]);
+    const order = (g: Finding[]) => SEVERITY_ORDER.indexOf(g[0]!.severity);
+    for (const group of [...groups.values()].sort((a, b) => order(a) - order(b) || b.length - a.length)) {
+      const f = group[0]!;
+      lines.push(`         ${c(COLOR[f.severity], f.severity.padEnd(8))} ${String(group.length).padStart(4)}  ${safe(f.title)}`);
+    }
+    const failOn = opts.failOn;
+    const gating = failOn && failOn !== "none" ? counted.filter((f) => severityAtLeast(gateSeverity(f, opts.trustReachability), failOn)).length : 0;
+    if (gating) lines.push(`         ${c(COLOR.high, `${gating} of these ${gating === 1 ? "is" : "are"} at or above --fail-on ${failOn}, so ${gating === 1 ? "it fails" : "they fail"} the scan.`)}`);
     lines.push("");
   }
 

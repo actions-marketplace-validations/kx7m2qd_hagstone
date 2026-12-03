@@ -57,6 +57,7 @@ Linux (x64, ARM64), macOS (Apple silicon, Intel) and Windows x64.
 
 ```sh
 hagstone scan [path]                 # text report; exits 1 on findings at or above --fail-on (default: high)
+hagstone scan [path] --brief         # count the less certain medium and low code findings instead of listing them
 hagstone scan --format sarif --output hagstone.sarif
 hagstone scan --image ghcr.io/org/app:1.2   # container image (registry, docker:, oci-archive:)
 hagstone sbom --output sbom.cdx.json # CycloneDX SBOM (--format spdx for SPDX); --image for an image

@@ -176,3 +176,18 @@ describe("hashes that guard nothing", () => {
     expect(hash("src/main/java/x/MD5Util.java")).toBe("medium");
   });
 });
+
+describe("commands in maintenance scripts", () => {
+  it("lowers them one level, not the same code in the app", () => {
+    const command = (path: string, ruleId = "js-shell-formatted-command") => {
+      const f = finding({ ruleId, severity: "medium", location: { path, startLine: 1 } });
+      applyContext([f]);
+      return f.severity;
+    };
+    expect(command("extra/release/merge-pr.mjs")).toBe("low");
+    expect(command("extra/rebase-pr.js")).toBe("low");
+    expect(command("server/monitor-types/browser.js")).toBe("medium");
+    expect(command("src/extra/run.js")).toBe("medium");
+    expect(command("extra/server.js", "js-shell-command-injection")).toBe("medium");
+  });
+});

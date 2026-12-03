@@ -131,9 +131,17 @@ const NON_SECURITY_HASH_FILE = /(?:ConsistentHash|CacheKey|HashRing)\w*\.java$/;
 const NON_SECURITY_HASH_REASON =
   "In a class named for consistent hashing or cache keys, where the hash spreads keys and protects nothing. Lowered one level; check that its output is never used as a password hash, token or signature.";
 
+/** Command strings built from values: reported wherever they are, whether or not a request reaches them. */
+const FORMATTED_COMMAND_RULES = new Set(["js-shell-formatted-command", "py-shell-formatted-command"]);
+/** `extra/release/publish.mjs`: a project's own maintenance scripts, run by hand or by CI. */
+const MAINTENANCE_DIR = /^(?:(?:packages|apps)\/[^/]+\/)?(?:extra|release|\.release|ci)\//;
+const MAINTENANCE_REASON =
+  "In a maintenance or release script folder, where commands are usually built from the maintainer's own input. Lowered one level; check that the app never runs this with a value from a user.";
+
 function contextReason(f: Finding): string | undefined {
   const path = f.location.path;
   if ((f.category === "code" || f.category === "secret") && isBundledThirdParty(path)) return BUNDLED_REASON;
+  if (FORMATTED_COMMAND_RULES.has(f.ruleId) && MAINTENANCE_DIR.test(path)) return MAINTENANCE_REASON;
   if (f.ruleId === "java-weak-hash" && NON_SECURITY_HASH_FILE.test(path)) return NON_SECURITY_HASH_REASON;
   if (f.category === "code" && FORMATTED_SQL_RULES.has(f.ruleId) && isMigrationPath(path)) return MIGRATION_REASON;
   if (f.category === "secret") {

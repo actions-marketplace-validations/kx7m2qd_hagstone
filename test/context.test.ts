@@ -94,3 +94,85 @@ describe("pathScope test directories", () => {
     expect(pathScope("packages/attestation/index.ts")).toBe("prod");
   });
 });
+
+describe("calls that only look like database calls", () => {
+  const sink = (ruleId: string, snippet: string, flow: string[] = []) => {
+    const f = finding({ ruleId, severity: "critical", location: { path: "src/a.js", startLine: 1, snippet }, dataflow: flow.map((s, i) => ({ path: "src/a.js", line: i + 1, snippet: s })) });
+    applyContext([f]);
+    return f;
+  };
+
+  it("lists them as low with the reason, still gating at the original severity", () => {
+    for (const [rule, code] of [
+      ["js-sql-injection", "const w = await activitypub.helpers.query(handle);"],
+      ["js-nosql-injection", "if (!await file.exists(pathToFile)) {"],
+      ["js-nosql-injection", "const exists = await posts.exists(pid);"],
+      ["js-nosql-injection", "return await db.exists(keys);"],
+      ["js-nosql-injection", "new Prometheus(monitor, tags).update(bean, undefined);"],
+    ] as const) {
+      const f = sink(rule, code);
+      expect(f.severity, code).toBe("low");
+      expect(f.lowered?.reason).toMatch(/may not be a database call/);
+      expect(gateSeverity(f)).toBe("critical");
+    }
+  });
+
+  it("keeps real database calls at full severity", () => {
+    for (const [rule, code] of [
+      ["js-sql-injection", "db.query(req.body.sql);"],
+      ["js-sql-injection", "await this.dataSource.query(sql);"],
+      ["js-sql-injection", "await getPool().query(sql);"],
+      ["js-sql-injection", "await prisma.$queryRawUnsafe(sql);"],
+      ["js-nosql-injection", "await User.exists(req.body.filter);"],
+      ["js-nosql-injection", "await db.users.remove(req.body);"],
+      ["js-nosql-injection", "await db.collection('u').count(req.body);"],
+      ["js-nosql-injection", "await userModel.update(req.body.filter, patch);"],
+      ["js-nosql-injection", "await posts.find(req.body.filter);"],
+    ] as const)
+      expect(sink(rule, code).severity, code).toBe("critical");
+  });
+
+  it("keeps an unusual receiver when the flow carries SQL text", () => {
+    expect(sink("js-sql-injection", "store.query(q);", ["const q = 'SELECT * FROM u WHERE id=' + id"]).severity).toBe("critical");
+  });
+});
+
+describe("redirects to URLs the app names as its own", () => {
+  const redirect = (snippet: string) => {
+    const f = finding({ ruleId: "py-open-redirect", severity: "medium", location: { path: "app/views.py", startLine: 1, snippet } });
+    applyContext([f]);
+    return f.severity;
+  };
+  it("lowers model URL methods, not raw targets", () => {
+    expect(redirect("return HttpResponseRedirect(ticket.get_absolute_url())")).toBe("low");
+    expect(redirect("return redirect(crawl.admin_change_url)")).toBe("low");
+    expect(redirect('return redirect(request.GET.get("next"))')).toBe("medium");
+    expect(redirect("return HttpResponseRedirect(return_url)")).toBe("medium");
+  });
+});
+
+describe("values that are probably not credentials", () => {
+  const secret = (path: string) => {
+    const f = finding({ category: "secret", engine: "gitleaks", ruleId: "jwt", severity: "high", location: { path, startLine: 1 } });
+    applyContext([f]);
+    return f.severity;
+  };
+  it("lowers translation lock files and test data files one level", () => {
+    expect(secret("i18n/lock/landing/cs/common.json")).toBe("medium");
+    expect(secret("app/gst/data/test_e_invoice.json")).toBe("medium");
+    expect(secret("config/locales/en.json")).toBe("high");
+    expect(secret("src/latest_keys.json")).toBe("high");
+  });
+});
+
+describe("hashes that guard nothing", () => {
+  it("lowers MD5 in a consistent-hash class, not in a password helper", () => {
+    const hash = (path: string) => {
+      const f = finding({ ruleId: "java-weak-hash", severity: "medium", location: { path, startLine: 1 } });
+      applyContext([f]);
+      return f.severity;
+    };
+    expect(hash("src/main/java/x/ExecutorRouteConsistentHash.java")).toBe("low");
+    expect(hash("src/main/java/x/MD5Util.java")).toBe("medium");
+  });
+});

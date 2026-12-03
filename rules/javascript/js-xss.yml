@@ -60,6 +60,8 @@ rules:
           - pattern: DOMPurify.sanitize(...)
           - pattern: $P.sanitize(...)
           - pattern: sanitizeHtml(...)
+          # badge-maker XML-escapes the text and colours it puts into the SVG.
+          - pattern: makeBadge(...)
           - pattern: xss(...)
           - pattern: encodeURIComponent(...)
           - pattern: encodeURI(...)

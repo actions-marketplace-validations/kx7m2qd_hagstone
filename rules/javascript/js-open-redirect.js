@@ -67,3 +67,23 @@ app.get('/auth/login/:provider/callback', (req, res) => {
   // ok: js-open-redirect
   res.redirect(303, `./callback?${new URLSearchParams(req.body)}`);
 });
+
+app.get('/local-template', (req, res) => {
+  // ok: js-open-redirect
+  res.redirect(`/user/${req.params.slug}/chats`);
+});
+
+app.get('/mounted', (req, res) => {
+  // ok: js-open-redirect
+  res.redirect(`${nconf.get('relative_path')}/groups/${req.params.slug}`);
+});
+
+app.get('/protocol-relative', (req, res) => {
+  // ruleid: js-open-redirect
+  res.redirect(`//${req.query.host}/x`);
+});
+
+app.get('/user-prefix', (req, res) => {
+  // ruleid: js-open-redirect
+  res.redirect(`${req.query.base}/home`);
+});

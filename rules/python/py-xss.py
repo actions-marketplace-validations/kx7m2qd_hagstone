@@ -235,3 +235,23 @@ def page(request):
     name = request.query_params.get("name")
     # ruleid: py-xss
     return "<h1>" + name + "</h1>"
+
+
+from django.template import loader
+from django.http import HttpResponse
+
+
+def preview(request):
+    # ok: py-xss
+    return HttpResponse(loader.render_to_string("p.html", {"url": request.GET.get("u")}))
+
+
+def listing(request):
+    template = loader.get_template("list.html")
+    # ok: py-xss
+    return HttpResponse(template.render({"q": request.GET.get("q")}))
+
+
+def raw(request):
+    # ruleid: py-xss
+    return HttpResponse("<h1>" + request.GET.get("q") + "</h1>")

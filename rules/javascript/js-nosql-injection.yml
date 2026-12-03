@@ -114,6 +114,8 @@ rules:
           - metavariable-pattern:
               metavariable: $V
               patterns:
+                # `{ $eq: x }` compares x as a value, even when x is an object: the standard fix.
+                - pattern-not: '{ $eq: $E }'
                 - pattern-not: String(...)
                 - pattern-not: $X.toString()
                 - pattern-not: '`...`'

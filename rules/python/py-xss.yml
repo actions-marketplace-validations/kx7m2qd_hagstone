@@ -59,6 +59,14 @@ rules:
       - pattern: flask.escape(...)
       - pattern: django.utils.html.escape(...)
       - pattern: django.utils.html.format_html(...)
+      # Django templates escape their context, like Flask's render_template.
+      - pattern: django.template.loader.render_to_string(...)
+      - pattern: django.template.loader.get_template(...).render(...)
+      - patterns:
+          - pattern-inside: |
+              $TPL = django.template.loader.get_template(...)
+              ...
+          - pattern: $TPL.render(...)
       - pattern: bleach.clean(...)
       - pattern: flask.jsonify(...)
       # Files, redirects and process output: not HTML built from the input (other rules cover

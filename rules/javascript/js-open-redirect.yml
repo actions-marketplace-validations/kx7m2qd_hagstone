@@ -49,6 +49,13 @@ rules:
               metavariable: $PREFIX
               regex: ^(https?://[^/]+/|/[^/\\]|\./)
       - pattern: encodeURIComponent(...)
+      # A template that starts with a literal path segment stays on this site (`/user/${slug}`), also
+      # after the app's configured mount path or an `/api` switch (`${nconf.get('relative_path')}/x`).
+      - patterns:
+          - pattern: $TPL
+          - metavariable-regex:
+              metavariable: $TPL
+              regex: ^`(\$\{[^{}`]*\?\s*'/[\w-]*'\s*:\s*''\}|\$\{(?![^{}`]*\breq\b)[^{}`]*(?i:relative_?path|base_?path)[^{}`]*\})?/[\w~-]
       # A signed token's payload was written by the server (Directus keeps the checked login
       # redirect in a JWT cookie between the two OAuth legs).
       - pattern-either:

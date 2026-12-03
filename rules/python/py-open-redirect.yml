@@ -55,6 +55,14 @@ rules:
     pattern-sanitizers:
       - pattern: flask.url_for(...)
       - pattern: django.urls.reverse(...)
+      # A query string appended to a URL the app built stays on this site.
+      - pattern: django.urls.reverse(...) + $X
+      - pattern: django.urls.reverse(...) + "$Q" + $X
+      - patterns:
+          - pattern: '"$P".format(django.urls.reverse(...), ...)'
+          - metavariable-regex:
+              metavariable: $P
+              regex: ^\{\}[?#]
       - pattern: int(...)
       # A model instance from the ORM: redirect() uses its get_absolute_url().
       - pattern: $M.objects.$F(...)

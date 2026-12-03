@@ -123,3 +123,18 @@ def exact_match(request):
     exact = Document.objects.filter(title=q).first()
     # ok: py-open-redirect
     return dj_redirect(exact)
+
+
+def merge(request):
+    # ok: py-open-redirect
+    return redirect(reverse("app:merge") + "?" + request.POST.get("ids"))
+
+
+def saved(request):
+    # ok: py-open-redirect
+    return HttpResponseRedirect("{}?q={}".format(reverse("app:list"), request.POST.get("q")))
+
+
+def bare_format(request):
+    # ruleid: py-open-redirect
+    return HttpResponseRedirect("{}?q=1".format(request.POST.get("target")))

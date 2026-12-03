@@ -105,4 +105,16 @@ class JpaEntityCalls {
     // ruleid: java-sql-injection
     return em.createNativeQuery("SELECT * FROM t WHERE id = " + id).getResultList();
   }
+
+  Object byKind(javax.servlet.http.HttpServletRequest req) {
+    CalendarType kind = CalendarType.valueOf(req.getParameter("kind"));
+    // ok: java-sql-injection
+    return em.createNativeQuery("SELECT * FROM t WHERE kind = '" + kind + "'").getResultList();
+  }
+
+  Object byText(javax.servlet.http.HttpServletRequest req) {
+    String kind = String.valueOf(req.getParameter("kind"));
+    // ruleid: java-sql-injection
+    return em.createNativeQuery("SELECT * FROM t WHERE kind = '" + kind + "'").getResultList();
+  }
 }

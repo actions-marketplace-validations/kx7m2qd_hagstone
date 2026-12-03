@@ -90,3 +90,15 @@ app.get('/cart', (req, res) => {
   const item = items.find((i) => i.sku === req.query.sku);
   res.json(item);
 });
+
+app.post('/login-eq', async (req, res) => {
+  // ok: js-nosql-injection
+  const user = await User.findOne({ email: { $eq: req.body.email } });
+  res.json({ ok: !!user });
+});
+
+app.post('/login-ne', async (req, res) => {
+  // ruleid: js-nosql-injection
+  const user = await User.findOne({ email: { $ne: req.body.email } });
+  res.json({ ok: !!user });
+});

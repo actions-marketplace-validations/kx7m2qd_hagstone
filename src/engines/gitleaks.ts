@@ -45,6 +45,8 @@ const TEMPLATE_FILE =
  */
 const MIGRATION_NAME =
   /^(?:\d{4,}[-_][a-z][\w-]*(?:\.(?:js|ts|py|sql|rb))?|\d{4}_[a-z]\w*)$/i;
+/** `Pacific/Port_Moresby`: an IANA time zone name from a lookup table. */
+const TIMEZONE = /^(?:Africa|America|Antarctica|Asia|Atlantic|Australia|Europe|Indian|Pacific)\/[A-Za-z_+-]+(?:\/[A-Za-z_+-]+)?$/;
 /** Keys a provider issues for browsers and apps to ship (PostHog project keys, Stripe publishable keys). */
 const PUBLISHABLE_KEY = /^(?:phc_|pk_(?:live|test)_)/;
 
@@ -83,6 +85,13 @@ const COMMON_PASSWORDS = new Set([
   "password", "passw0rd", "pass", "admin", "root", "toor", "secret", "welcome", "letmein", "changeme",
   "123456", "12345678", "1234", "qwerty", "test", "default", "mysql", "postgres", "oracle", "tiger", "sa",
 ]);
+
+/** Words only, ending in what the value stands for: `db-password`, `postgres-user-password`. */
+const BASE64_STAND_IN = /^(?:[a-z]+[-_])+(?:password|passwd|key|secret)$/;
+
+function decoded(value: string): string {
+  return /^[A-Za-z0-9+/]{8,}={0,2}$/.test(value) ? Buffer.from(value, "base64").toString("latin1") : "";
+}
 
 /** The secret as text: itself, or its base64 decoding when that is readable ASCII. */
 function readable(secret: string): string {
@@ -135,6 +144,7 @@ export function notASecret(
     return "publishable key (issued to be public)";
   if (DB_PASSWORD_RULES.has(l.RuleID)) return notADbPassword(l, path);
   if (!LOWER_CONFIDENCE_RULES.has(l.RuleID)) return undefined;
+  if (TIMEZONE.test(l.Secret)) return "time zone name";
   if (UUID.test(l.Secret)) return "UUID (an identifier, not a credential)";
   if (MIGRATION_NAME.test(l.Secret)) return "migration name";
   if (PLACEHOLDER.test(readable(l.Secret))) return "placeholder value";
@@ -281,7 +291,8 @@ function toFinding(root: string, l: GitleaksLeak, secretHash: string): Finding {
 
 function dbFinding(path: string, l: GitleaksLeak, secretHash: string, redacted: string): Finding {
   const local = LOCAL_CONTAINER_FILE.test(path);
-  const sample = SAMPLE_PASSWORDS.has(l.Secret.toLowerCase());
+  // A Kubernetes Secret holds base64, which can encode a stand-in such as the words "db-password".
+  const sample = SAMPLE_PASSWORDS.has(l.Secret.toLowerCase()) || BASE64_STAND_IN.test(decoded(l.Secret));
   const common = COMMON_PASSWORDS.has(l.Secret.toLowerCase());
   const message =
     `A database password is written into ${local ? "this container setup file" : "the code"} (value: ${redacted}). ` +

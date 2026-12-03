@@ -141,3 +141,16 @@ const pageChooser = function (modal, jsonData) {
   // ok: js-xss
   $('.page-results', modal.body).html(initialPageResultsHtml);
 };
+
+app.get('/badge', (req, res) => {
+  const svg = makeBadge({ label: req.query.label, message: 'up' });
+  res.type('image/svg+xml');
+  // ok: js-xss
+  res.send(svg);
+});
+
+app.get('/svg', (req, res) => {
+  res.type('image/svg+xml');
+  // ruleid: js-xss
+  res.send(`<svg><text>${req.query.label}</text></svg>`);
+});

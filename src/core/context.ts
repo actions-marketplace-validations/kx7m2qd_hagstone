@@ -72,18 +72,74 @@ const SECRET_CI_REASON =
 const SECRET_PLACEHOLDER_REASON =
   "Used as a form field's placeholder text, which shows users an example of the format. Lowered one level; if it is a real key, rotate it: it is in the repository history either way.";
 
+/** Translation lock files (`i18n/lock/de/app.json`) map each message key to a hash of its text. */
+const TRANSLATION_LOCK = /(?:^|\/)(?:i18n|locales?|lang|translations)\/(?:[\w-]+\/)*lock\//i;
+const SECRET_LOCK_REASON =
+  "In a translation lock file, where each value is a hash of a message, not a credential. Lowered one level; if this is a real credential, rotate it: it is in the repository history either way.";
+/** Fixture data named as such: `data/test_e_invoice.json`. */
+const TEST_DATA_FILE = /(?:^|\/)test[_-][\w.-]*\.(?:json|ya?ml|xml|csv)$/i;
 const BUNDLED_REASON =
   "In a third-party runtime or library bundled into the repository, not code written here. Lowered one level; if it matters, update the bundled copy to a fixed release rather than patching it.";
 const SECRET_MINIFIED_REASON =
   "In a minified bundle, usually a library's built file, where such values are the library's public client IDs or identifiers. Lowered one level; if this bundle is built from your code, check whether the value is your key and rotate it.";
 
+/**
+ * Two injection rules match method names that databases don't own: `.query()` / `.execute()` (SQL) and
+ * `.exists()` / `.remove()` / `.count()` / `.update()` (MongoDB). `helpers.query(handle)` may be a web
+ * lookup and `file.exists(path)` a filesystem check. That can't be proven from the call, so such a
+ * finding is listed as low with the reason; like every lowering, `--fail-on` still sees the original.
+ */
+const AMBIGUOUS_CALLS: Record<string, { call: RegExp; database: RegExp }> = {
+  "js-sql-injection": {
+    call: /([\w$\])]+)\s*\.\s*(?:query|execute)\s*(?:<[^()]*>)?\(/g,
+    database: /db|database|conn|pool|client|knex|sequelize|prisma|^tr?x$|transaction|sql|pg|postgres|maria|oracle|clickhouse|snowflake|runner|manager|source|repo|orm|^em$|\)$|\]$/i,
+  },
+  "js-nosql-injection": {
+    call: /(collection\s*\([^()]*\)|(?:\bdb\s*\.\s*)?[\w$\])]+)\s*\.\s*(?:exists|remove|count|update)\s*\(/g,
+    database: /^[A-Z]|[Mm]odel|[Cc]ollection|mongo|^db\s*\.|\]$/,
+  },
+};
+const SQL_TEXT = /\bselect\b[\s\S]*\bfrom\b|\binsert\s+into\b|\bupdate\b[\s\S]*\bset\b|\bdelete\s+from\b|\bwhere\b\s+\w/i;
+
+function ambiguousCallReason(f: Finding): string | undefined {
+  const rule = AMBIGUOUS_CALLS[f.ruleId];
+  if (!rule) return undefined;
+  const snippet = f.location.snippet ?? "";
+  const calls = [...snippet.matchAll(rule.call)];
+  // No such call (a more specific sink like `$queryRawUnsafe` or `find`), or one on a database: keep.
+  if (!calls.length || calls.some((m) => rule.database.test(m[1]!))) return undefined;
+  if (f.ruleId === "js-sql-injection" && [snippet, ...(f.dataflow ?? []).map((s) => s.snippet ?? "")].some((s) => SQL_TEXT.test(s))) return undefined;
+  const call = calls[0]![0].replace(/\s*(?:<[^()]*>)?\($/, "");
+  return `\`${call}()\` may not be a database call: nothing but the method name says it is. Listed as low; check what it runs. If it does query a database, treat it at the original severity.`;
+}
+
+/**
+ * A redirect to a model's own URL method. Usually local, but a
+ * name proves nothing, so it stays listed as low.
+ */
+const NAMED_REDIRECT = /\.(?:get_absolute_url\(\)|[a-z_]*(?:admin|ticket|staff|change)_url\b)|\bredirect\(\s*(?:ticket|obj|instance|source)\s*\)/;
+
+function namedRedirectReason(f: Finding): string | undefined {
+  if (f.ruleId !== "py-open-redirect") return undefined;
+  const sink = f.location.snippet ?? "";
+  if (!NAMED_REDIRECT.test(sink)) return undefined;
+  return "The target looks like a URL the app builds or checks itself (a model's URL method), going by its name. Listed as low; confirm it can't return another site's address.";
+}
+
+/** A class named for placing keys on a hash ring or for cache keys, where a hash guards nothing. */
+const NON_SECURITY_HASH_FILE = /(?:ConsistentHash|CacheKey|HashRing)\w*\.java$/;
+const NON_SECURITY_HASH_REASON =
+  "In a class named for consistent hashing or cache keys, where the hash spreads keys and protects nothing. Lowered one level; check that its output is never used as a password hash, token or signature.";
+
 function contextReason(f: Finding): string | undefined {
   const path = f.location.path;
   if ((f.category === "code" || f.category === "secret") && isBundledThirdParty(path)) return BUNDLED_REASON;
+  if (f.ruleId === "java-weak-hash" && NON_SECURITY_HASH_FILE.test(path)) return NON_SECURITY_HASH_REASON;
   if (f.category === "code" && FORMATTED_SQL_RULES.has(f.ruleId) && isMigrationPath(path)) return MIGRATION_REASON;
   if (f.category === "secret") {
     if (isDocsPath(path)) return SECRET_DOCS_REASON;
-    if (f.scope === "test" || f.scope === "example") return SECRET_TEST_REASON;
+    if (f.scope === "test" || f.scope === "example" || TEST_DATA_FILE.test(path)) return SECRET_TEST_REASON;
+    if (TRANSLATION_LOCK.test(path)) return SECRET_LOCK_REASON;
     if (isCiOrTestConfig(path)) return SECRET_CI_REASON;
     if (PLACEHOLDER_ATTR.test(f.location.snippet ?? "")) return SECRET_PLACEHOLDER_REASON;
     if (MINIFIED_FILE.test(path)) return SECRET_MINIFIED_REASON;
@@ -99,6 +155,12 @@ function oneLower(s: Severity): Severity {
 export function applyContext(findings: Finding[]): void {
   for (const f of findings) {
     if (f.lowered) continue;
+    const ambiguous = ambiguousCallReason(f) ?? namedRedirectReason(f);
+    if (ambiguous && f.severity !== "low" && f.severity !== "info") {
+      f.lowered = { reason: ambiguous, originalSeverity: f.severity };
+      f.severity = "low";
+      continue;
+    }
     const reason = contextReason(f);
     if (!reason) continue;
     const lower = oneLower(f.severity);

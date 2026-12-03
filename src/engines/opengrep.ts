@@ -1,4 +1,4 @@
-import { readdirSync } from "node:fs";
+import { closeSync, openSync, readdirSync, readSync, statSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -215,6 +215,33 @@ export const isTimeout = (e: OgError): boolean => !!e.path && /timeout/i.test(Ar
 /** Per-rule, per-file limit (seconds) when re-running files that timed out, and how many to retry. */
 const RETRY_TIMEOUT_S = 120;
 const MAX_RETRY_FILES = 300;
+/** Time limit for the whole retry: Opengrep can deadlock on it, and the first pass is already in hand. */
+const RETRY_DEADLINE_MS = 5 * 60_000;
+const BUNDLE_BYTES = 500_000;
+const MINIFIED_LINE = 1_000;
+
+/**
+ * A built or vendored bundle (minified, or very large). Retrying these with a long limit takes many
+ * minutes and has hung Opengrep, so they are not retried; they stay reported as partly checked.
+ */
+export function isBundle(path: string): boolean {
+  if (/[.-](?:min|dist|bundle)\.[cm]?js$/i.test(path)) return true;
+  // Only JavaScript is shipped as built bundles. A large Python or Java file is hand-written code.
+  if (!/\.[cm]?js$/i.test(path)) return false;
+  try {
+    if (statSync(path).size > BUNDLE_BYTES) return true;
+    const head = Buffer.alloc(20_000);
+    const fd = openSync(path, "r");
+    try {
+      const text = head.toString("utf8", 0, readSync(fd, head, 0, head.length, 0));
+      return text.split("\n").some((line) => line.length > MINIFIED_LINE);
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Opengrep gives each rule a few seconds per file and skips a file after three rules time out, so a big
@@ -225,14 +252,15 @@ const MAX_RETRY_FILES = 300;
 async function runOnce(bin: string, root: string, ignores: string[], configs: string[], intrafile: boolean, targets?: string[]): Promise<OgOutput> {
   const out = await runTargets(bin, root, ignores, configs, intrafile, targets, []);
   const timedOut = [...new Set(out.errors.filter(isTimeout).map((e) => toRelative(root, e.path!)))];
-  if (!timedOut.length || timedOut.length > MAX_RETRY_FILES) return out;
+  const retryable = timedOut.filter((p) => !isBundle(resolve(root, p)));
+  if (!retryable.length || retryable.length > MAX_RETRY_FILES) return out;
   let retry: OgOutput;
   try {
-    retry = await runTargets(bin, root, ignores, configs, intrafile, timedOut, [`--timeout=${RETRY_TIMEOUT_S}`, "--timeout-threshold=0"]);
+    retry = await runTargets(bin, root, ignores, configs, intrafile, retryable, [`--timeout=${RETRY_TIMEOUT_S}`, "--timeout-threshold=0"], RETRY_DEADLINE_MS);
   } catch {
     return out; // The retry is a bonus: keep the first pass (its timeouts still say "partly checked").
   }
-  const redone = new Set(timedOut);
+  const redone = new Set(retryable);
   const rel = (path: string) => toRelative(root, path);
   return {
     results: [...out.results.filter((r) => !redone.has(rel(r.path))), ...retry.results],
@@ -240,14 +268,14 @@ async function runOnce(bin: string, root: string, ignores: string[], configs: st
   };
 }
 
-async function runTargets(bin: string, root: string, ignores: string[], configs: string[], intrafile: boolean, targets: string[] | undefined, extra: string[]): Promise<OgOutput> {
+async function runTargets(bin: string, root: string, ignores: string[], configs: string[], intrafile: boolean, targets: string[] | undefined, extra: string[], deadlineMs?: number): Promise<OgOutput> {
   if (targets && !targets.length) return { results: [], errors: [] };
   const chunks = targets ? chunkTargets(targets) : [undefined];
-  if (chunks.length === 1) return runChunk(bin, root, ignores, configs, intrafile, chunks[0], extra);
+  if (chunks.length === 1) return runChunk(bin, root, ignores, configs, intrafile, chunks[0], extra, deadlineMs);
   // A long target list runs in several processes one after another (Opengrep has no target-list file).
   const out: OgOutput = { results: [], errors: [] };
   for (const chunk of chunks) {
-    const part = await runChunk(bin, root, ignores, configs, intrafile, chunk, extra);
+    const part = await runChunk(bin, root, ignores, configs, intrafile, chunk, extra, deadlineMs);
     out.results.push(...part.results);
     out.errors.push(...part.errors);
   }
@@ -268,7 +296,7 @@ export function chunkTargets(targets: string[], max = MAX_TARGET_CHARS): string[
   return chunks;
 }
 
-async function runChunk(bin: string, root: string, ignores: string[], configs: string[], intrafile: boolean, targets: string[] | undefined, extra: string[] = []): Promise<OgOutput> {
+async function runChunk(bin: string, root: string, ignores: string[], configs: string[], intrafile: boolean, targets: string[] | undefined, extra: string[] = [], deadlineMs?: number): Promise<OgOutput> {
   // `--exclude=<p>` (not two argv items) so a pattern can never be read as a flag.
   const excludes = ignores.map((p) => `--exclude=${p.replace(/\/$/, "")}`);
   const args = [
@@ -290,8 +318,8 @@ async function runChunk(bin: string, root: string, ignores: string[], configs: s
   // A crash (SIGBUS/SIGSEGV), or an exit with no report at all, has been seen when several multi-core
   // Opengrep runs share a small machine (memory runs out). Retry once on a single core before reporting
   // the engine as failed; never read a missing report as "no findings".
-  const single = () => run(bin, ["scan", "--jobs=1", ...args.slice(1)], { cwd: root });
-  let res = await run(bin, args, { cwd: root }).catch((e: Error) => {
+  const single = () => run(bin, ["scan", "--jobs=1", ...args.slice(1)], { cwd: root, timeoutMs: deadlineMs });
+  let res = await run(bin, args, { cwd: root, timeoutMs: deadlineMs }).catch((e: Error) => {
     if (!/ crashed \(SIG/.test(e.message)) throw e;
     return single();
   });
@@ -395,7 +423,7 @@ export async function runOpengrep(bin: string, root: string, ignores: string[], 
   const warnings = [...new Set(errors.filter((e) => !isTimeout(e)).map((e) => describeError(root, e)))];
   if (partial.length) {
     warnings.unshift(
-      `opengrep: ${partial.length} ${partial.length === 1 ? "file was" : "files were"} only partly checked (rules ran out of time on ${partial.length === 1 ? "it" : "them"}, even on a retry with a ${RETRY_TIMEOUT_S}s limit): ${partial.slice(0, 10).join(", ")}${partial.length > 10 ? ` and ${partial.length - 10} more (--format json lists all)` : ""}`,
+      `opengrep: ${partial.length} ${partial.length === 1 ? "file was" : "files were"} only partly checked (rules ran out of time on ${partial.length === 1 ? "it" : "them"}, after a retry where one could help; large or minified bundles aren't retried): ${partial.slice(0, 10).join(", ")}${partial.length > 10 ? ` and ${partial.length - 10} more (--format json lists all)` : ""}`,
     );
   }
   return { findings: collapseOverlaps(findings), warnings: [...warnings, ...gated], ...(partial.length ? { partial } : {}) };

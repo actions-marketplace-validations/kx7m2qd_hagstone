@@ -55,6 +55,12 @@ rules:
           - pattern: Double.parseDouble(...)
           - pattern: Boolean.parseBoolean(...)
           - pattern: java.util.UUID.fromString(...)
+          # An enum's valueOf() throws for anything but a declared constant.
+          - patterns:
+              - pattern: $ENUM.valueOf(...)
+              - metavariable-regex:
+                  metavariable: $ENUM
+                  regex: ^(?!String$)[A-Z]\w*(Type|Status|Enum|Kind|Mode)$
       # Rejected unless it is in an allowlist or matches a pattern: clean from there on.
       - by-side-effect: true
         patterns:

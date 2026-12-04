@@ -32,6 +32,27 @@ rules:
                   @method_decorator(csrf_exempt, ...)
                   class $C(...):
                     ...
+          # A view limited to GET and HEAD changes nothing a forged request could reach.
+          - pattern-not: |
+              @require_safe
+              def $F(...):
+                ...
+          - pattern-not: |
+              @require_GET
+              def $F(...):
+                ...
+          - pattern-not: |
+              @require_http_methods(["GET"])
+              def $F(...):
+                ...
+          - pattern-not: |
+              @$B.route(..., methods=["GET"])
+              def $F(...):
+                ...
+          - pattern-not: |
+              @$B.get(...)
+              def $F(...):
+                ...
           # Webhooks that check the sender's signature don't need CSRF.
           - pattern-not-regex: (?i)(hmac|signature|construct_event|verify_webhook|webhook_secret|TokenAuthentication)
       - pattern: csrf_exempt($VIEW)

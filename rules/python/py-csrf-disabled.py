@@ -70,3 +70,24 @@ class GraphQLApiView(View):
     def dispatch(self, request, *args, **kwargs):
         auth = TokenAuthentication().authenticate(request)
         return super().dispatch(request, *args, **kwargs)
+
+
+# ok: py-csrf-disabled
+@require_safe
+@csrf_exempt
+def server_settings(request):
+    return JsonResponse({})
+
+
+# ok: py-csrf-disabled
+@blueprint.route("/ping", methods=["GET"])
+@pgCSRFProtect.exempt
+def ping():
+    return "ok"
+
+
+# ruleid: py-csrf-disabled
+@blueprint.route("/heartbeat/stop", methods=["GET", "POST"])
+@pgCSRFProtect.exempt
+def stop():
+    return "ok"

@@ -33,4 +33,25 @@ public class Pages {
     // ok: java-xss
     log.println("search: " + req.getParameter("q"));
   }
+
+  void asText(HttpServletRequest request, HttpServletResponse response) throws IOException {
+    response.setContentType("text/plain; charset=utf-8");
+    for (String line : find(request.getParameter("q"))) {
+      // ok: java-xss
+      response.getWriter().println(line);
+    }
+  }
+
+  void asJson(HttpServletRequest request, HttpServletResponse response) throws IOException {
+    response.setContentType("application/json");
+    PrintWriter out = response.getWriter();
+    // ok: java-xss
+    out.println(request.getParameter("q"));
+  }
+
+  void asXml(HttpServletRequest request, HttpServletResponse response) throws IOException {
+    response.setContentType("text/xml");
+    // ruleid: java-xss
+    response.getWriter().println(request.getParameter("q"));
+  }
 }

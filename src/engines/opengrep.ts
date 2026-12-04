@@ -325,7 +325,7 @@ async function runChunk(bin: string, root: string, ignores: string[], configs: s
   });
   let out = parseReport(res.stdout);
   if (!out) {
-    res = await single();
+    res = await retryWhileUnpacking(single);
     out = parseReport(res.stdout);
   }
   if (!out) {
@@ -333,6 +333,26 @@ async function runChunk(bin: string, root: string, ignores: string[], configs: s
     throw new Error(`opengrep exited ${res.code}: ${why}`);
   }
   return out;
+}
+
+/**
+ * On Windows, Opengrep unpacks itself into a shared folder, and a run that starts while another is
+ * unpacking can't write a file there ("failed to open '...' for writing"). Wait for the other to finish.
+ */
+const UNPACK_CONFLICT = /failed to open [^\n]* for writing/i;
+const UNPACK_WAITS_MS = [2_000, 5_000, 10_000];
+
+export async function retryWhileUnpacking<T extends { stdout: string; stderr: string }>(
+  attempt: () => Promise<T>,
+  wait: (ms: number) => Promise<unknown> = (ms) => new Promise((done) => setTimeout(done, ms)),
+): Promise<T> {
+  let res = await attempt();
+  for (const ms of UNPACK_WAITS_MS) {
+    if (parseReport(res.stdout) || !UNPACK_CONFLICT.test(res.stderr)) break;
+    await wait(ms);
+    res = await attempt();
+  }
+  return res;
 }
 
 /** Opengrep's JSON report, or undefined when the output is missing, cut short or not a report. Pure. */

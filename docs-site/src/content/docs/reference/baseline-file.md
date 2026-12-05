@@ -10,7 +10,7 @@ description: The format of .hagstone/baseline.json, how entries match findings, 
 ```json
 {
   "schema": 1,
-  "hagstoneVersion": "0.7.0",
+  "hagstoneVersion": "0.8.0",
   "entries": [
     {
       "id": "fa2d2db5d3f89db15bfe44712c145f48",

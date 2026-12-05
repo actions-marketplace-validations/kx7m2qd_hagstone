@@ -38,7 +38,7 @@ Scans a directory (default `.`) for code, dependency, secret, supply-chain, IaC 
 
 | Flag | Default | Description |
 |---|---|---|
-| `--brief` | | Shorter text report: medium and lower code findings from less certain rules are counted by type instead of listed. New after 0.7.0. See [A shorter report](/docs/concepts/severity-and-noise/#a-shorter-report---brief). |
+| `--brief` | | Shorter text report: medium and lower code findings from less certain rules are counted by type instead of listed. New in 0.8.0. See [A shorter report](/docs/concepts/severity-and-noise/#a-shorter-report---brief). |
 | `--no-reachability` | | Skip the reachability check for npm and PyPI dependencies. |
 | `--trust-reachability` | | Let `--fail-on` use the lowered severity of unreachable and dev-only dependencies. |
 | `--reachable-only` | | Hide unreachable dependency findings. Implies `--trust-reachability`. |

@@ -4,7 +4,7 @@ import { applyBaseline, BASELINE_FILE, defaultBaselinePath, loadBaseline, maybeU
 import { dedupe, sortFindings, type EngineName, type Finding } from "./core/finding.js";
 import { DEFAULT_IGNORES, gitIgnoredPatterns, isIgnored, loadIgnorePatterns } from "./core/ignore.js";
 import { applyContext } from "./core/context.js";
-import { applyCertificateChecks, applyGuards, applyPurpose } from "./core/guards.js";
+import { applyCertificateChecks, applyCsrfContext, applyFixedMessages, applyGuards, applyPurpose } from "./core/guards.js";
 import { pathScope } from "./core/scope.js";
 import { unruledSources } from "./core/unruled.js";
 import { runGitleaks } from "./engines/gitleaks.js";
@@ -207,6 +207,8 @@ export async function scan(target: string, opts: ScanOptions = {}): Promise<Scan
   await applyGuards(kept, root);
   await applyPurpose(kept, root);
   await applyCertificateChecks(kept, root);
+  await applyCsrfContext(kept, root);
+  await applyFixedMessages(kept, root);
   const visible = opts.includeTests ? kept : kept.filter((f) => !hiddenByScope(f));
   const hiddenScope = opts.includeTests ? [] : kept.filter((f) => hiddenByScope(f));
   const hiddenInTests = hiddenScope.length;

@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Finding } from "../src/core/finding.js";
-import { applyCertificateChecks, applyGuards } from "../src/core/guards.js";
+import { applyCertificateChecks, applyCsrfContext, applyFixedMessages, applyGuards } from "../src/core/guards.js";
 
 const finding = (ruleId: string, path: string, line: number, snippet: string): Finding => ({
   id: `${ruleId}:${path}:${line}`,
@@ -289,5 +289,98 @@ describe("TLS verification off, with the result read afterwards", () => {
   it("keeps the process-wide switch, which no single check covers", async () => {
     const f = await run(`process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0";\nconst t = socket.authorized;\n`, 'process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0"');
     expect(f.severity).toBe("medium");
+  });
+});
+
+describe("CSRF exemption on a view that authenticates without cookies", () => {
+  let root: string;
+  beforeAll(async () => {
+    root = await mkdtemp(join(tmpdir(), "hagstone-csrf-"));
+  });
+  afterAll(async () => {
+    await rm(root, { recursive: true, force: true });
+  });
+  const severity = async (body: string) => {
+    await writeFile(join(root, "v.py"), `@csrf_exempt\ndef hook(\n    request: HttpRequest,\n) -> HttpResponse:\n${body}\n\ndef other(request):\n    return request.user\n`);
+    const f = finding("py-csrf-disabled", "v.py", 1, "@csrf_exempt");
+    await applyCsrfContext([f], root);
+    return f.severity;
+  };
+
+  it("lowers header and API key authentication", async () => {
+    for (const body of [
+      '    key = request.headers.get("Authorization")\n    return ok(key)',
+      '    if "Authorization" in request.headers:\n        return ok()',
+      "    profile = validate_api_key(request, role, key)\n    return ok(profile)",
+    ])
+      expect(await severity(body)).toBe("low");
+  });
+
+  it("keeps it when a decorator above or below requires a login", async () => {
+    const body = '    return ok(request.headers.get("Authorization"))\n';
+    for (const source of [`@csrf_exempt\n@login_required\ndef hook(request):\n${body}`, `@staff_member_required\n@csrf_exempt\ndef hook(request):\n${body}`]) {
+      await writeFile(join(root, "d.py"), source);
+      const f = finding("py-csrf-disabled", "d.py", source.split("\n").indexOf("@csrf_exempt") + 1, "@csrf_exempt");
+      await applyCsrfContext([f], root);
+      expect(f.severity).toBe("medium");
+    }
+  });
+
+  it("keeps it when the session can identify the caller, or nothing proves otherwise", async () => {
+    for (const body of [
+      '    if "Authorization" in request.headers:\n        return ok()\n    return act(request.user)',
+      "    return api_fetch_api_key(request, username, password)",
+      '    # validate_api_key(request) would go here\n    return act(request.POST["id"])',
+      "    return ok()",
+    ])
+      expect(await severity(body)).toBe("medium");
+  });
+});
+
+describe("XSS where only a function's fixed strings are sent", () => {
+  let root: string;
+  beforeAll(async () => {
+    root = await mkdtemp(join(tmpdir(), "hagstone-msg-"));
+    await writeFile(join(root, "check.ts"), "const validate = (id: string): string | null => {\n  if (!id) {\n    return 'id-required';\n  }\n  return null;\n};\nexport { validate };\n");
+  });
+  afterAll(async () => {
+    await rm(root, { recursive: true, force: true });
+  });
+  const severity = async (helper: string, use = "  const error = check(req.query.id);\n  res.send(error);") => {
+    const source = `${helper}\napp.get('/', (req, res) => {\n${use}\n});\n`;
+    await writeFile(join(root, "app.ts"), source);
+    const line = source.split("\n").findIndex((l) => l.includes(".send(")) + 1;
+    const f = { ...finding("js-xss", "app.ts", line, "res.send(error)"), severity: "high" as const };
+    await applyFixedMessages([f], root);
+    return f.severity;
+  };
+  const fixed = "function check(id) {\n  if (!id) return 'id-required';\n  return null;\n}";
+
+  it("lowers fixed messages, local or imported", async () => {
+    expect(await severity(fixed)).toBe("low");
+    expect(await severity(fixed, "  const error = check(req.query.id);\n  if (error) {\n    res.status(403);\n    res.send(error);\n  }")).toBe("low");
+    expect(await severity(fixed, "  const error = req ? check(req.query.id) : null;\n  res.status(400).send(error);")).toBe("low");
+    expect(await severity("import { validate } from './check.js';", "  const error = validate(req.query.id);\n  res.send(error);")).toBe("low");
+  });
+
+  it("keeps it when the text can carry request data, or nothing proves otherwise", async () => {
+    for (const helper of [
+      "function check(id) {\n  if (!id) return 'id-required';\n  return id;\n}",
+      "function check(id) {\n  return `no file ${id}`;\n}",
+      "function check(id) {\n  return 'no file ' + id;\n}",
+      "function check(id) {\n  return '<b>missing</b>';\n}",
+      "function check(id) {\n  return id\n    ? 'a' : id;\n}",
+      "const check = (id) => id;",
+      "import { check } from 'some-package';",
+    ])
+      expect(await severity(helper)).toBe("high");
+    for (const use of [
+      "  let error = check(req.query.id);\n  error = req.query.id;\n  res.send(error);",
+      "  const error = check(1) + req.query.id;\n  res.send(error);",
+      "  const error = check(1) || req.query.id;\n  res.send(error);",
+      "  const error = req.query.id;\n  if (error) {\n    const error = check(1);\n  }\n  res.send(error);",
+      "  const error = check(1);\n  list.map((error) =>\n    res.send(error));",
+    ])
+      expect(await severity(fixed, use)).toBe("high");
   });
 });

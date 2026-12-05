@@ -280,6 +280,91 @@ export async function applyGuards(findings: Finding[], root: string): Promise<vo
   cache.clear();
 }
 
+/** `res.send(name)` or `res.status(400).send(name)`: a bare variable, nothing added to it. */
+const SENDS_VARIABLE = /\.(?:send|write|end)\(\s*([A-Za-z_$][\w$]*)\s*\)\s*;?\s*$/;
+/** A `return` of nothing, `null`, or a string with no markup and nothing interpolated into it. */
+const FIXED_RETURN = /^return(?:\s+(?:null|undefined|'[^'\\<]*'|"[^"\\<]*"|`[^`\\<$]*`))?\s*(?:;|\}|$)/;
+const MODULE_SUFFIXES = ["", ".ts", ".js", ".tsx", ".jsx", ".mjs", ".cjs", "/index.ts", "/index.js"];
+
+/** The body of the function called `name` in these lines, if it is written as a block. */
+function jsFunctionBody(lines: Lines, name: string): string | undefined {
+  const decl = new RegExp(`^\\s*(?:export\\s+)?(?:default\\s+)?(?:(?:async\\s+)?function\\s+${name}\\s*\\(|const\\s+${name}\\s*=\\s*(?:async\\s*)?(?:\\(|function\\b))`);
+  const starts = lines.flatMap((l, i) => (decl.test(l) ? [i] : []));
+  if (starts.length !== 1) return undefined;
+  const base = indent(lines[starts[0]!]!);
+  for (let i = starts[0]! + 1; i < Math.min(lines.length, starts[0]! + MAX_REGION); i++)
+    if (indent(lines[i]!) === base && /^\s*\};?\s*$/.test(lines[i]!)) return lines.slice(starts[0]!, i + 1).join("\n");
+  return undefined;
+}
+
+/** Whether everything the function can return is fixed text. */
+function returnsFixedText(body: string): boolean {
+  const text = body.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+  const returns = [...text.matchAll(/(?<![\w$.])return\b/g)].map((m) => text.slice(m.index, text.indexOf("\n", m.index) >>> 0).trim());
+  return returns.some((r) => /^return\s+["'`]/.test(r)) && returns.every((r) => FIXED_RETURN.test(r));
+}
+
+/** The function `name` as this file sees it: declared here, or imported by a relative path. */
+async function resolveFunction(lines: Lines, file: string, name: string): Promise<{ body: string; path: string } | undefined> {
+  const local = jsFunctionBody(lines, name);
+  if (local) return { body: local, path: file };
+  const imports = /import\s*\{([^}]*)\}\s*from\s*["'](\.{1,2}\/[^"']+)["']/g;
+  for (const [, names, from] of lines.join("\n").matchAll(imports)) {
+    if (!names!.split(",").some((n) => n.trim() === name)) continue;
+    const target = join(dirname(file), from!);
+    // TypeScript projects often import `./x.js` for `./x.ts`.
+    for (const candidate of [...MODULE_SUFFIXES.map((s) => target + s), target.replace(/\.js$/, ".ts")]) {
+      const other = await linesOf(candidate);
+      const body = other && jsFunctionBody(other, name);
+      if (body) return { body, path: candidate };
+    }
+  }
+  return undefined;
+}
+
+/** For `res.send(message)`: the function `message` comes from, when it can only return fixed text. */
+async function fixedMessage(f: Finding, root: string): Promise<string | undefined> {
+  const abs = isAbsolute(f.location.path) ? f.location.path : join(root, f.location.path);
+  const lines = await linesOf(abs);
+  const at = f.location.startLine - 1;
+  const name = lines && SENDS_VARIABLE.exec(lines[at] ?? "")?.[1];
+  if (!lines || !name) return undefined;
+  // The nearest line above that binds the name must be a `const` in a block that encloses the send.
+  const binds = new RegExp(`(?<![\\w$.])${name.replace(/\$/g, "\\$")}(?![\\w$])\\s*(?:=(?![=>])|[,)}:])`);
+  let enclosing = indent(lines[at]!);
+  for (let i = at - 1; i >= Math.max(0, at - MAX_REGION); i--) {
+    const line = lines[i]!;
+    if (!line.trim()) continue;
+    // `if (message) {` only reads it.
+    if (!binds.test(code(line).replace(/^\s*(?:}\s*else\s+)?if\s*\(\s*!?[\w$]+\s*\)/, ""))) {
+      enclosing = Math.min(enclosing, indent(line));
+      continue;
+    }
+    const statement = lines.slice(i, i + 4).join(" ");
+    const call = new RegExp(`^\\s*const\\s+${name.replace(/\$/g, "\\$")}\\s*=\\s*(?:[\\w$]+\\s*\\?\\s*)?(?:await\\s+)?([A-Za-z_$][\\w$]*)\\([^;]*?\\)\\s*(?::\\s*null\\s*)?;`).exec(statement)?.[1];
+    if (!call || indent(line) > enclosing) return undefined;
+    const fn = await resolveFunction(lines, abs, call);
+    return fn && returnsFixedText(fn.body) ? `\`${call}()\`` : undefined;
+  }
+  return undefined;
+}
+
+/** Lower XSS findings where the text sent can only be one of a function's own fixed strings. Mutates in place. */
+export async function applyFixedMessages(findings: Finding[], root: string): Promise<void> {
+  cache.clear();
+  for (const f of findings) {
+    if (f.ruleId !== "js-xss" || f.lowered || f.severity === "low" || f.severity === "info") continue;
+    const source = await fixedMessage(f, root);
+    if (!source) continue;
+    f.lowered = {
+      reason: `The text sent comes from ${source}, whose returns are all fixed strings or empty, so request data can choose a message but not write one. Lowered to low; confirm nothing else assigns it.`,
+      originalSeverity: f.severity,
+    };
+    f.severity = "low";
+  }
+  cache.clear();
+}
+
 /** Rules about a weak algorithm or random source, judged by what the value is for. */
 const WEAK_HASH = /-weak-hash$/;
 const WEAK_RANDOM = /-weak-random$/;
@@ -347,6 +432,61 @@ export async function applyCertificateChecks(findings: Finding[], root: string):
     if (!check || lower === f.severity) continue;
     f.lowered = {
       reason: `This file reads whether the certificate was accepted: ${check}. Lowered one level; confirm that this connection's result is checked before anything secret is sent or anything received is trusted.`,
+      originalSeverity: f.severity,
+    };
+    f.severity = lower;
+  }
+  cache.clear();
+}
+
+/** The caller is identified by something a browser doesn't send on its own: a header, an API key or token. */
+const OWN_CREDENTIAL =
+  /request\.(?:headers(?:\.get\(|\[)\s*|META(?:\.get\(|\[)\s*)["'](?:authorization|http_authorization|x-api-key|http_x_api_key)["']|["']authorization["']\s+in\s+request\.headers|\b(?:(?:validate|verify|check|authenticate)_\w*(?:api_?key|api_?token|bearer|internal_api)\w*|get_basic_credentials)\s*\(/i;
+/** Anything that lets the browser's cookie identify the caller instead. */
+const COOKIE_IDENTITY = /\brequest\.(?:user|session|COOKIES|cookies)\b|\bcurrent_user\b|\bsession\[|\b(?:authenticate_user|login_required|login_user|permission_required|staff_member_required|user_passes_test)\b/;
+
+/** The decorated function's own lines: from its `def` down to where the indentation returns. */
+function functionBody(lines: Lines, from: number): { text: Lines; start: number } | undefined {
+  let def = from;
+  while (def < Math.min(lines.length, from + 12) && !/^\s*(?:async\s+)?def\s/.test(lines[def]!)) def++;
+  if (!/^\s*(?:async\s+)?def\s/.test(lines[def] ?? "")) return undefined;
+  const base = indent(lines[def]!);
+  let i = def + 1;
+  // A signature over several lines closes with `) -> T:` at the def's own indentation.
+  while (i < lines.length && (!lines[i]!.trim() || indent(lines[i]!) > base || /^\s*\)/.test(lines[i]!))) i++;
+  return { text: lines.slice(def, i), start: def };
+}
+
+/**
+ * A CSRF-exempt Python view that takes its caller from a header or API key and never from the session:
+ * another website can't make a browser send those. Returns the line that reads the credential.
+ */
+async function ownCredential(f: Finding, root: string): Promise<string | undefined> {
+  if (f.ruleId !== "py-csrf-disabled") return undefined;
+  const abs = isAbsolute(f.location.path) ? f.location.path : join(root, f.location.path);
+  const lines = await linesOf(abs);
+  const body = lines && functionBody(lines, f.location.startLine - 1);
+  if (!body) return undefined;
+  // The decorators sit above `def`, and one of them may be what requires a login.
+  let top = f.location.startLine - 1;
+  while (top > 0 && lines![top - 1]!.trim()) top--;
+  if (lines!.slice(top, body.start).some((l) => !/^\s*#/.test(l) && COOKIE_IDENTITY.test(l))) return undefined;
+  const text = body.text.map((l) => l.replace(/^\s*#.*$|\s#\s.*$/, ""));
+  if (text.some((l) => COOKIE_IDENTITY.test(l))) return undefined;
+  const at = text.findIndex((l) => OWN_CREDENTIAL.test(l));
+  return at < 0 ? undefined : `\`${text[at]!.trim().slice(0, MAX_REASON_SNIPPET)}\` (${f.location.path}:${body.start + at + 1})`;
+}
+
+/** Lower CSRF findings on views that authenticate without cookies. Mutates in place. */
+export async function applyCsrfContext(findings: Finding[], root: string): Promise<void> {
+  cache.clear();
+  for (const f of findings) {
+    if (f.category !== "code" || f.lowered) continue;
+    const credential = await ownCredential(f, root);
+    const lower = oneLower(f.severity);
+    if (!credential || lower === f.severity) continue;
+    f.lowered = {
+      reason: `The caller is identified by a header or API key, not the session cookie: ${credential}. A forged cross-site request wouldn't carry it. Lowered one level; confirm nothing it calls falls back to the logged-in session.`,
       originalSeverity: f.severity,
     };
     f.severity = lower;

@@ -88,6 +88,14 @@ A shell command built from values in a top-level `extra/`, `release/`, `.release
 
 In JavaScript and TypeScript, `rejectUnauthorized: false` is shown one level lower when the same file reads the result (`socket.authorized` or `authorizationError`), as certificate checkers do. The reason quotes that line, and `--fail-on` still uses the original severity. New after version 0.7.0.
 
+### CSRF exemptions on token-authenticated views
+
+In Python, a CSRF-exempt view is shown one level lower when it identifies the caller by an `Authorization` header or an API key and never touches the session or cookies. The reason quotes the line, and `--fail-on` still uses the original severity. New after version 0.7.0.
+
+### Error messages chosen by a function
+
+In JavaScript and TypeScript, an XSS finding on `res.send(message)` is lowered to low when `message` comes from a function whose returns are all fixed strings or empty. The reason names the function, and `--fail-on` still uses the original severity. New after version 0.7.0.
+
 ## A shorter report: `--brief`
 
 Optional, and new after version 0.7.0. By default the text report lists every finding it shows.

@@ -255,6 +255,96 @@ async function fixedPrefix(f: Finding, root: string): Promise<string | undefined
   return undefined;
 }
 
+/** Python's own route builders. They name a page of this app; request data can't choose the site. */
+const ROUTE_CALL = /^(?:(?:flask|django\.urls|urls)\.)?(?:url_for|reverse)\(/;
+
+/** `text` up to the first comma or `)` outside any bracket, and whether it closed there. */
+function firstArgument(text: string): string | undefined {
+  let depth = 0;
+  const bare = text.replace(/(["'])(?:\\.|(?!\1).)*\1/g, (s) => "_".repeat(s.length));
+  for (let i = 0; i < bare.length; i++) {
+    if ("([{".includes(bare[i]!)) depth++;
+    else if (")]}".includes(bare[i]!)) {
+      if (depth-- === 0) return text.slice(0, i).trim();
+    } else if (bare[i] === "," && depth === 0) return text.slice(0, i).trim();
+  }
+  return undefined;
+}
+
+/** Whether `expr` is one whole route-builder call. `**values` is out: request data could set `_scheme` and the like. */
+function isRouteCall(expr: string): boolean {
+  const e = expr.trim();
+  // The first argument of `(e)` is `e` only when the call is the whole expression.
+  return ROUTE_CALL.test(e) && e.endsWith(")") && !e.includes("**") && firstArgument(`${e})`) === e;
+}
+
+/** The statement starting at line `i`, joined while its brackets are open, and the line after it. */
+function statementAt(lines: Lines, i: number): { text: string; next: number } {
+  let text = "";
+  let depth = 0;
+  let j = i;
+  do {
+    const l = lines[j]!.replace(/\s#\s.*$/, "").trim();
+    text += (text && !/[([{]$/.test(text) ? " " : "") + l;
+    for (const ch of code(l)) depth += "([{".includes(ch) ? 1 : ")]}".includes(ch) ? -1 : 0;
+    j++;
+  } while (depth > 0 && j < lines.length);
+  return { text: text.replace(/,\s*\)/g, ")"), next: j };
+}
+
+/** Whether every `return` of the function `name` (declared here or imported) is a route-builder call. */
+async function returnsRoute(lines: Lines, file: string, root: string, name: string): Promise<boolean> {
+  for (const candidate of [file, ...pythonImportFiles(lines, name, root), ...pythonImportFiles(lines, name, dirname(file))]) {
+    const other = await linesOf(candidate);
+    const defs = other?.flatMap((l, i) => (new RegExp(`^def\\s+${name}\\s*\\(`).test(l) ? [i] : []));
+    if (!other || !defs?.length) continue;
+    // A decorator can replace what the function returns.
+    if (defs.length > 1 || other[defs[0]! - 1]?.startsWith("@")) return false;
+    const body = functionBody(other, defs[0]!)!.text.slice(1);
+    const returns = body.flatMap((l, i) => (/(?<![\w.])return\b/.test(code(l)) ? [i] : []));
+    return returns.length > 0 && returns.every((i) => isRouteCall(statementAt(body, i).text.replace(/^.*?(?<![\w.])return\b/, "")));
+  }
+  return false;
+}
+
+/**
+ * A Python redirect whose target the app builds itself: a `url_for`/`reverse` call, a variable only ever
+ * assigned one, or a function that only returns one. Returns what built it.
+ */
+async function builtRoute(f: Finding, root: string): Promise<string | undefined> {
+  if (f.ruleId !== "py-open-redirect") return undefined;
+  const abs = isAbsolute(f.location.path) ? f.location.path : join(root, f.location.path);
+  const lines = await linesOf(abs);
+  const at = f.location.startLine - 1;
+  if (!lines?.[at]) return undefined;
+  const sink = statementAt(lines, at).text;
+  const open = /(?:\bredirect|Redirect\w*)\(/.exec(sink);
+  const target = open && firstArgument(sink.slice(open.index + open[0].length));
+  if (!target) return undefined;
+  if (isRouteCall(target)) return `\`${target.slice(0, MAX_REASON_SNIPPET)}\``;
+  const called = /^([A-Za-z_]\w*)\(/.exec(target)?.[1];
+  if (called) return firstArgument(`${target})`) === target && (await returnsRoute(lines, abs, root, called)) ? `\`${called}()\`, which only returns a built route` : undefined;
+  if (!/^[A-Za-z_]\w*$/.test(target)) return undefined;
+  // Every other line of the function that names the variable must assign it a route.
+  const start = regionStart(lines, at);
+  if (!/^\s*(?:async\s+)?def\s/.test(lines[start]!)) return undefined;
+  const mention = new RegExp(`(?<![\\w.])${target}(?!\\w)(?!\\s*=(?!=)[^()]*[,)])`);
+  let first: string | undefined;
+  let body: number | undefined;
+  for (let i = start; i < at; ) {
+    const { text, next } = statementAt(lines, i);
+    if (i > start && body === undefined && lines[i]!.trim()) body = indent(lines[i]!);
+    if (mention.test(code(text))) {
+      const value = new RegExp(`^${target}\\s*=(?!=)\\s*(.*)$`).exec(text)?.[1];
+      if (!value || !isRouteCall(value)) return undefined;
+      // One assignment has to run on every path, or the name may come from somewhere else.
+      if (indent(lines[i]!) === body) first ??= value;
+    }
+    i = next;
+  }
+  return first ? `\`${target} = ${first.slice(0, MAX_REASON_SNIPPET)}\`` : undefined;
+}
+
 function oneLower(s: Finding["severity"]): Finding["severity"] {
   return SEVERITY_ORDER[Math.min(SEVERITY_ORDER.indexOf(s) + 1, SEVERITY_ORDER.length - 1)]!;
 }
@@ -267,8 +357,11 @@ export async function applyGuards(findings: Finding[], root: string): Promise<vo
     const lower = oneLower(f.severity);
     if (lower === f.severity) continue;
     const fixed = await fixedPrefix(f, root);
-    const guard = fixed ? undefined : await findGuard(f, root);
-    const reason = fixed
+    const route = fixed ? undefined : await builtRoute(f, root);
+    const guard = fixed || route ? undefined : await findGuard(f, root);
+    const reason = route
+      ? `The address is built by the app's own route builder (${route}), so the request can't choose the site. Lowered one level; confirm the builder adds no host taken from the request.`
+      : fixed
       ? `The address starts with a fixed value (\`${fixed.slice(0, MAX_REASON_SNIPPET)}\`) and request data only follows it, so the request can't choose the site. Lowered one level; confirm the fixed part is a full URL or a path with a single leading \`/\`.`
       : guard
         ? `A check runs on this value first: ${guard}. Hagstone can't see everything it accepts. Lowered one level; confirm it rejects other hosts, absolute URLs and \`..\` paths as this use needs.`

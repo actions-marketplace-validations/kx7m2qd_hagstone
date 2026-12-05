@@ -384,3 +384,44 @@ describe("XSS where only a function's fixed strings are sent", () => {
       expect(await severity(fixed, use)).toBe("high");
   });
 });
+
+describe("redirects to a route the app builds", () => {
+  let root: string;
+  beforeAll(async () => {
+    root = await mkdtemp(join(tmpdir(), "hagstone-route-"));
+  });
+  afterAll(async () => {
+    await rm(root, { recursive: true, force: true });
+  });
+  const severity = async (source: string) => {
+    await writeFile(join(root, "v.py"), source);
+    const line = source.split("\n").findIndex((l) => l.includes("redirect(")) + 1;
+    const f = finding("py-open-redirect", "v.py", line, source.split("\n")[line - 1]!);
+    await applyGuards([f], root);
+    return f.severity;
+  };
+
+  it("lowers a direct call, a variable and a helper", async () => {
+    for (const source of [
+      "def a(id):\n    return redirect(url_for('x.show', id=id))\n",
+      "def a(id):\n    url = url_for('x.list', id=id)\n    if found(id):\n        url = url_for(\n            'x.show',\n            id=id,\n        )\n    return redirect(url, 302 if debug else 301)\n",
+      "def login(next_url):\n    if not next_url:\n        next_url = request.url\n    return redirect(url_for_login(next_url))\n\ndef url_for_login(n=None):\n    if n == '/':\n        n = None\n    return url_for('auth.login', next=n)\n",
+    ])
+      expect(await severity(source)).toBe("low");
+  });
+
+  it("keeps it when the target can come from the request", async () => {
+    for (const source of [
+      "def a():\n    return redirect(url_for('x.show', **request.args))\n",
+      "def a():\n    return redirect(url_for('x') + request.args['p'])\n",
+      "def a():\n    return redirect(url_for('x') or request.args['p'])\n",
+      "def a():\n    url = url_for('x')\n    if request.args:\n        url = request.args['next']\n    return redirect(url)\n",
+      "def a():\n    url = request.args['next']\n    return redirect(url)\n",
+      "def a(url):\n    if not url:\n        url = url_for('x')\n    return redirect(url)\n",
+      "def a():\n    if x:\n        url = url_for('x')\n    return redirect(url)\n",
+      "def a():\n    url = url_for('x')\n    for url in request.args:\n        pass\n    return redirect(url)\n",
+      "def a():\n    return redirect(pick(request.args['n']))\n\ndef pick(n):\n    if n:\n        return n\n    return url_for('x')\n",
+    ])
+      expect(await severity(source)).toBe("medium");
+  });
+});

@@ -96,6 +96,10 @@ In Python, a CSRF-exempt view is shown one level lower when it identifies the ca
 
 In JavaScript and TypeScript, an XSS finding on `res.send(message)` is lowered to low when `message` comes from a function whose returns are all fixed strings or empty. The reason names the function, and `--fail-on` still uses the original severity. New after version 0.7.0.
 
+### Redirects to a route the app builds
+
+In Python, an open redirect is shown one level lower when the target is a `url_for` or `reverse` call, a variable only ever assigned one, or a function that only returns one. Calls that take `**` arguments don't count. The reason quotes what built it, and `--fail-on` still uses the original severity. New after version 0.7.0.
+
 ## A shorter report: `--brief`
 
 Optional, and new after version 0.7.0. By default the text report lists every finding it shows.

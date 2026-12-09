@@ -90,7 +90,7 @@ In JavaScript and TypeScript, `rejectUnauthorized: false` is shown one level low
 
 ### CSRF exemptions on token-authenticated views
 
-In Python, a CSRF-exempt view is shown one level lower when it identifies the caller by an `Authorization` header or an API key and never touches the session or cookies. The reason quotes the line, and `--fail-on` still uses the original severity. New in 0.8.0.
+In Python, a CSRF-exempt view is shown one level lower when it identifies the caller by an `Authorization` header or an API key and never touches the session or cookies. The reason quotes the line, and `--fail-on` still uses the original severity. New in 0.8.0. After 0.8.0 it also follows a decorator on the view (`@authorize`, defined in the same file or imported from the project) whose own code reads the API key header, and it counts a webhook secret header (`X-Telegram-Bot-Api-Secret-Token`, `X-Hub-Signature`) as the caller's credential.
 
 ### Error messages chosen by a function
 
@@ -102,7 +102,7 @@ In Python, an open redirect is shown one level lower when the target is a `url_f
 
 ### Commands built from the app's own configuration
 
-In JavaScript and TypeScript, a shell command passed to `exec` or `execSync` is shown one level lower when every changing part of it traces, within the same function, to the process's startup data (`process.argv`, `process.env`, `__dirname`, `os.homedir()`) or the app's own config object (`obj.args`, `this.config`). A function parameter, request data, a call Hagstone doesn't know, or a name it can't trace keeps the finding as it is. The reason quotes the command, and `--fail-on` still uses the original severity. New after version 0.8.0.
+In JavaScript and TypeScript, a shell command passed to `exec` or `execSync` is shown one level lower when every changing part of it traces, within the same function, to the process's startup data (`process.argv`, `process.env`, `__dirname`, `os.homedir()`) or the app's own config object (`obj.args`, `this.config`). A function parameter, request data, a call Hagstone doesn't know, or a name it can't trace keeps the finding as it is. The reason quotes the command, and `--fail-on` still uses the original severity. New after 0.8.0.
 
 ## A shorter report: `--brief`
 

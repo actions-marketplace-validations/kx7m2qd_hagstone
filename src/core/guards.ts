@@ -648,7 +648,7 @@ export async function applyCertificateChecks(findings: Finding[], root: string):
 
 /** The caller is identified by something a browser doesn't send on its own: a header, an API key or token. */
 const OWN_CREDENTIAL =
-  /request\.(?:headers(?:\.get\(|\[)\s*|META(?:\.get\(|\[)\s*)["'](?:authorization|http_authorization|x-api-key|http_x_api_key)["']|["']authorization["']\s+in\s+request\.headers|\b(?:(?:validate|verify|check|authenticate)_\w*(?:api_?key|api_?token|bearer|internal_api)\w*|get_basic_credentials)\s*\(/i;
+  /request\.(?:headers(?:\.get\(|\[)\s*|META(?:\.get\(|\[)\s*)["'](?:authorization|http_authorization|x-api-key|http_x_api_key|x-[\w-]*(?:secret-token|signature|webhook-secret))["']|["'](?:authorization|x-api-key)["']\s+in\s+request\.headers|\b(?:(?:validate|verify|check|authenticate)_\w*(?:api_?key|api_?token|bearer|internal_api)\w*|get_basic_credentials)\s*\(/i;
 /** Anything that lets the browser's cookie identify the caller instead. */
 const COOKIE_IDENTITY = /\brequest\.(?:user|session|COOKIES|cookies)\b|\bcurrent_user\b|\bsession\[|\b(?:authenticate_user|login_required|login_user|permission_required|staff_member_required|user_passes_test)\b/;
 
@@ -681,7 +681,33 @@ async function ownCredential(f: Finding, root: string): Promise<string | undefin
   const text = body.text.map((l) => l.replace(/^\s*#.*$|\s#\s.*$/, ""));
   if (text.some((l) => COOKIE_IDENTITY.test(l))) return undefined;
   const at = text.findIndex((l) => OWN_CREDENTIAL.test(l));
-  return at < 0 ? undefined : `\`${text[at]!.trim().slice(0, MAX_REASON_SNIPPET)}\` (${f.location.path}:${body.start + at + 1})`;
+  if (at >= 0) return `\`${text[at]!.trim().slice(0, MAX_REASON_SNIPPET)}\` (${f.location.path}:${body.start + at + 1})`;
+  // A decorator that does the authentication (`@authorize`), defined here or imported from the project.
+  for (const l of lines!.slice(top, body.start)) {
+    const name = /^\s*@(?:[\w]+\.)*(\w+)\s*(?:\(.*\))?\s*$/.exec(l)?.[1];
+    if (!name || name === "csrf_exempt") continue;
+    const found = await decoratorCredential(lines!, abs, root, name);
+    if (found) return found;
+  }
+  return undefined;
+}
+
+/** The credential line inside decorator `name`'s own code, when it reads a header or API key and never the session. */
+async function decoratorCredential(lines: Lines, file: string, root: string, name: string): Promise<string | undefined> {
+  for (const candidate of [file, ...pythonImportFiles(lines, name, root)]) {
+    const other = await linesOf(candidate);
+    const def = other?.findIndex((l) => new RegExp(`^def\\s+${name}\\s*\\(`).test(l)) ?? -1;
+    if (!other || def < 0) continue;
+    const body = functionBody(other, def);
+    if (!body) continue;
+    const text = body.text.map((l) => l.replace(/^\s*#.*$|\s#\s.*$/, ""));
+    if (text.some((l) => COOKIE_IDENTITY.test(l))) return undefined;
+    const at = text.findIndex((l) => OWN_CREDENTIAL.test(l));
+    if (at < 0) return undefined;
+    const rel = candidate.startsWith(root) ? candidate.slice(root.length).replace(/^[\\/]/, "").replace(/\\/g, "/") : candidate;
+    return `\`@${name}\`, which reads \`${text[at]!.trim().slice(0, MAX_REASON_SNIPPET)}\` (${rel}:${body.start + at + 1})`;
+  }
+  return undefined;
 }
 
 /** Lower CSRF findings on views that authenticate without cookies. Mutates in place. */

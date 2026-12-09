@@ -316,6 +316,34 @@ describe("CSRF exemption on a view that authenticates without cookies", () => {
       expect(await severity(body)).toBe("low");
   });
 
+  it("follows a decorator that reads an API key or webhook secret, in the file or imported", async () => {
+    await writeFile(join(root, "decorators.py"), `def authorize(f):\n    def wrapper(request, *a):\n        if "X-Api-Key" in request.headers:\n            key = request.headers["X-Api-Key"]\n        return f(request, *a)\n    return wrapper\n`);
+    const imported = `from decorators import authorize\n\n@cors("GET")\n@csrf_exempt\n@authorize\ndef pings(request, code):\n    return ok(code)\n`;
+    await writeFile(join(root, "api.py"), imported);
+    const f = finding("py-csrf-disabled", "api.py", 3, '@cors("GET")');
+    await applyCsrfContext([f], root);
+    expect(f.severity).toBe("low");
+    expect(f.lowered?.reason).toContain("@authorize");
+    expect(await severity('    t = request.headers.get("X-Telegram-Bot-Api-Secret-Token")\n    return ok(t)')).toBe("low");
+  });
+
+  it("keeps it when the decorator uses the session, or isn't found", async () => {
+    for (const deco of [
+      `def authorize(f):\n    def wrapper(request, *a):\n        key = request.headers.get("X-Api-Key") or request.session.get("key")\n        return f(request, *a)\n    return wrapper\n`,
+      `def authorize(f):\n    def wrapper(request, *a):\n        return f(request, *a)\n    return wrapper\n`,
+    ]) {
+      await writeFile(join(root, "decorators.py"), deco);
+      await writeFile(join(root, "api.py"), `from decorators import authorize\n\n@csrf_exempt\n@authorize\ndef pings(request, code):\n    return ok(code)\n`);
+      const f = finding("py-csrf-disabled", "api.py", 3, "@csrf_exempt");
+      await applyCsrfContext([f], root);
+      expect(f.severity).toBe("medium");
+    }
+    await writeFile(join(root, "api.py"), `from elsewhere import authorize\n\n@csrf_exempt\n@authorize\ndef pings(request, code):\n    return ok(code)\n`);
+    const f = finding("py-csrf-disabled", "api.py", 3, "@csrf_exempt");
+    await applyCsrfContext([f], root);
+    expect(f.severity).toBe("medium");
+  });
+
   it("keeps it when a decorator above or below requires a login", async () => {
     const body = '    return ok(request.headers.get("Authorization"))\n';
     for (const source of [`@csrf_exempt\n@login_required\ndef hook(request):\n${body}`, `@staff_member_required\n@csrf_exempt\ndef hook(request):\n${body}`]) {

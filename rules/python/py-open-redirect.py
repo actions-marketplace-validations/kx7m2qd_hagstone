@@ -138,3 +138,14 @@ def saved(request):
 def bare_format(request):
     # ruleid: py-open-redirect
     return HttpResponseRedirect("{}?q=1".format(request.POST.get("target")))
+
+
+def project_redirect(request, slug):
+    new_path = "/projects/" + slug.replace("_", "-") + "/"
+    # ok: py-open-redirect
+    return dj_redirect("{}?{}".format(new_path, request.GET.urlencode()))
+
+
+def project_redirect_bad(request):
+    # ruleid: py-open-redirect
+    return dj_redirect("{}?{}".format(request.GET["base"], request.GET.urlencode()))

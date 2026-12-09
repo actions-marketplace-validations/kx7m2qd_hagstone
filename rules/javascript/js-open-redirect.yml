@@ -37,17 +37,18 @@ rules:
           - pattern-not-inside: $REQ.headers(...)
           - pattern-not-inside: $REQ.cookies(...)
     pattern-sanitizers:
-      # A literal prefix that pins the host (`https://host/…`) or a path (`/x…`, not `//`).
+      # A literal prefix that pins the host (`https://host/…`) or a path (`/x…`, not `//`), or starts a
+      # query string or fragment (`'?' + params`): what follows `?` or `#` can't change the site.
       - patterns:
           - pattern: '"$PREFIX" + $X'
           - metavariable-regex:
               metavariable: $PREFIX
-              regex: ^(https?://[^/]+/|/[^/\\]|\./)
+              regex: ^(https?://[^/]+/|/[^/\\]|\./|[?#&])
       - patterns:
           - pattern: '`$PREFIX${$X}`'
           - metavariable-regex:
               metavariable: $PREFIX
-              regex: ^(https?://[^/]+/|/[^/\\]|\./)
+              regex: ^(https?://[^/]+/|/[^/\\]|\./|[?#&])
       - pattern: encodeURIComponent(...)
       # A template that starts with a literal path segment stays on this site (`/user/${slug}`), also
       # after the app's configured mount path or an `/api` switch (`${nconf.get('relative_path')}/x`).

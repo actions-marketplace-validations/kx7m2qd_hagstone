@@ -82,8 +82,24 @@ rules:
                   - metavariable-regex:
                       metavariable: $LOCRES
                       regex: (?i)^(.*\.)?(res|resp|response|reply|rep)$
-              - pattern: $RES.setHeader("=~/(?i)^location$/", $X)
-              - pattern: $RES.set("=~/(?i)^location$/", $X)
+              # A `Location` header on a 2xx response (`201 Created` with the new resource's URL)
+              # doesn't send the browser anywhere: only 3xx does.
+              - patterns:
+                  - pattern-either:
+                      - pattern: $RES.setHeader("=~/(?i)^location$/", $X)
+                      - pattern: $RES.set("=~/(?i)^location$/", $X)
+                  - pattern-not-inside: |
+                      $RES.status(200);
+                      ...
+                  - pattern-not-inside: |
+                      $RES.status(201);
+                      ...
+                  - pattern-not-inside: |
+                      $RES.status(202);
+                      ...
+                  - pattern-not-inside: |
+                      $RES.status(204);
+                      ...
               - pattern: '$RES.writeHead($STATUS, {..., Location: $X, ...})'
               - pattern: '$RES.writeHead($STATUS, {..., "Location": $X, ...})'
           - focus-metavariable: $X

@@ -100,6 +100,10 @@ In JavaScript and TypeScript, an XSS finding on `res.send(message)` is lowered t
 
 In Python, an open redirect is shown one level lower when the target is a `url_for` or `reverse` call, a variable only ever assigned one, or a function that only returns one. Calls that take `**` arguments don't count. The reason quotes what built it, and `--fail-on` still uses the original severity. New in 0.8.0.
 
+### Commands built from the app's own configuration
+
+In JavaScript and TypeScript, a shell command passed to `exec` or `execSync` is shown one level lower when every changing part of it traces, within the same function, to the process's startup data (`process.argv`, `process.env`, `__dirname`, `os.homedir()`) or the app's own config object (`obj.args`, `this.config`). A function parameter, request data, a call Hagstone doesn't know, or a name it can't trace keeps the finding as it is. The reason quotes the command, and `--fail-on` still uses the original severity. New after version 0.8.0.
+
 ## A shorter report: `--brief`
 
 Optional, and new in 0.8.0. By default the text report lists every finding it shows.

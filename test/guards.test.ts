@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Finding } from "../src/core/finding.js";
-import { applyCertificateChecks, applyCsrfContext, applyFixedMessages, applyGuards } from "../src/core/guards.js";
+import { applyCertificateChecks, applyCsrfContext, applyFixedMessages, applyGuards, applyOperatorCommands } from "../src/core/guards.js";
 
 const finding = (ruleId: string, path: string, line: number, snippet: string): Finding => ({
   id: `${ruleId}:${path}:${line}`,
@@ -423,5 +423,47 @@ describe("redirects to a route the app builds", () => {
       "def a():\n    return redirect(pick(request.args['n']))\n\ndef pick(n):\n    if n:\n        return n\n    return url_for('x')\n",
     ])
       expect(await severity(source)).toBe("medium");
+  });
+});
+
+describe("shell commands built only from operator or process data", () => {
+  let root: string;
+  beforeAll(async () => {
+    root = await mkdtemp(join(tmpdir(), "hagstone-operator-"));
+  });
+  afterAll(async () => {
+    await rm(root, { recursive: true, force: true });
+  });
+  /** The severity of the `exec` call in `body` after the pass. Column 1-based, at the call's first argument. */
+  const severity = async (body: string) => {
+    const source = `const child_process = require('child_process');\n${body}\n`;
+    await writeFile(join(root, "tool.js"), source);
+    const lines = source.split("\n");
+    const line = lines.findIndex((l) => l.includes("exec(")) + 1;
+    const f = finding("js-shell-formatted-command", "tool.js", line, lines[line - 1]!);
+    f.location.startColumn = lines[line - 1]!.indexOf("exec(") + 6;
+    await applyOperatorCommands([f], root);
+    return f.severity;
+  };
+
+  it("lowers commands whose changing parts are config, startup data or paths from them", async () => {
+    expect(await severity("function f(obj) {\n  const npm = (typeof obj.args.npmpath == 'string') ? obj.args.npmpath : 'npm';\n  child_process.exec(npm + ' view pkg', {}, cb);\n}")).toBe("low");
+    expect(await severity("function f() {\n  var p = require('path').join(__dirname, 'bin');\n  if (process.platform == 'win32') { p = p + '.exe'; }\n  child_process.exec('\"' + p + '\" --version', {}, cb);\n}")).toBe("low");
+    expect(await severity("function f() {\n  child_process.exec(`rm ${process.env.HOME}/x`, {}, cb);\n}")).toBe("low");
+  });
+
+  it("keeps parameters, request data and anything it can't trace", async () => {
+    for (const body of [
+      "function f(name) {\n  child_process.exec('rm ' + name, {}, cb);\n}",
+      "function f(req) {\n  child_process.exec('rm ' + req.query.file, {}, cb);\n}",
+      "function f(name) {\n  name = 'x';\n  child_process.exec('rm ' + name, {}, cb);\n}",
+      "function f() {\n  const n = readName();\n  child_process.exec('rm ' + n, {}, cb);\n}",
+      "function f() {\n  child_process.exec('rm ' + lookup(), {}, cb);\n}",
+      "function f() {\n  const v = process.env.A;\n  const w = v + other;\n  child_process.exec('rm ' + w, {}, cb);\n}",
+      "function f() {\n  let n = process.env.A;\n  n += req.query.x;\n  child_process.exec('rm ' + n, {}, cb);\n}",
+      "function f(opts) {\n  child_process.exec('rm ' + opts.file, {}, cb);\n}",
+      "function f(cb) {\n  const p = process.env.A;\n  list.forEach((p) => child_process.exec('rm ' + p, {}, cb));\n}",
+    ])
+      expect(await severity(body)).toBe("medium");
   });
 });

@@ -458,6 +458,120 @@ export async function applyFixedMessages(findings: Finding[], root: string): Pro
   cache.clear();
 }
 
+/**
+ * A JavaScript shell command whose every non-literal part comes from the process's own startup data
+ * (`process.argv`, `process.env`, `__dirname`, `os.homedir()`) or from the application's own config object
+ * (`obj.args.x`, `this.config.x`), not from a function parameter, a request or a file name. Whoever sets those
+ * already controls the machine the command runs on. Followed through assignments in the same function (80
+ * lines up); a name it can't trace, a parameter, or a call it doesn't know keeps the finding as it is.
+ */
+const COMMAND_SINKS = /(?:^|[^\w$])(?:exec|execSync)\s*\(/;
+const KEYWORDS = new Set(["typeof", "null", "true", "false", "undefined", "new", "var", "let", "const", "return", "void", "in", "of"]);
+const OPERATOR_ROOT = /^(?:process\.(?:argv|env|execPath|cwd|platform|arch|version)\b|__dirname$|__filename$|(?:obj|this|self)\.(?:args|config|settings|parentpath|datapath)\b|(?:os)\.[A-Za-z]+$)/;
+/** Pure helpers: the call adds nothing the arguments don't. */
+const PURE_CALLS = /^(?:(?:require\('path'\)|require\("path"\)|path|obj\.path|require\('os'\)|require\("os"\)|os)\.(?:join|dirname|basename|resolve|normalize|extname|platform|homedir|tmpdir|userInfo|arch|hostname|type|release)|String|toString|Number|parseInt|require)$/;
+const MEMBER = /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*/;
+
+/** Variable names that are parameters of some function written in these lines. */
+function parameterNames(region: Lines): Set<string> {
+  const names = new Set<string>();
+  for (const l of region) {
+    for (const m of code(l).matchAll(/function\s*[\w$]*\s*\(([^)]*)\)|\(([^()]*)\)\s*=>|(?<![\w$.)])([A-Za-z_$][\w$]*)\s*=>/g)) {
+      for (const n of (m[1] ?? m[2] ?? m[3] ?? "").split(/[,\s=]+/)) if (n) names.add(n.replace(/^\.\.\./, ""));
+    }
+    for (const m of l.matchAll(/\bfor\s*\(\s*(?:var|let|const)\s+\[?\s*([A-Za-z_$][\w$]*)/g)) names.add(m[1]!);
+    for (const m of l.matchAll(/\bcatch\s*\(\s*([A-Za-z_$][\w$]*)\s*\)/g)) names.add(m[1]!);
+  }
+  return names;
+}
+
+/** What each part of `expr` comes from; true only if all of it is operator or process data, or a fixed string. */
+function operatorOnly(expr: string, region: Lines, params: Set<string>, seen: Set<string>, depth: number): boolean {
+  if (depth > 4) return false;
+  // Strings are fixed text, except what a template literal interpolates.
+  let rest = expr.replace(/(["'])(?:\\.|(?!\1).)*\1/g, " ");
+  rest = rest.replace(/`((?:\\.|[^`\\])*)`/g, (_, body: string) => [...body.matchAll(/\$\{([^}]*)\}/g)].map((m) => ` ${m[1]} `).join(" "));
+  if (/[`'"]/.test(rest)) return false;
+  let at = 0;
+  while (at < rest.length) {
+    const ch = rest[at]!;
+    if (!/[A-Za-z_$]/.test(ch)) {
+      at++;
+      continue;
+    }
+    const chain = MEMBER.exec(rest.slice(at))![0];
+    at += chain.length;
+    // A chain preceded by `.` or `)` is a method on a value already checked (`x.indexOf`, `f().length`).
+    if (at - chain.length > 0 && /[.)\]]/.test(rest[at - chain.length - 1]!)) continue;
+    if (KEYWORDS.has(chain)) continue;
+    const call = /^\s*\(/.test(rest.slice(at));
+    if (call) {
+      if (!PURE_CALLS.test(chain)) return false;
+      continue;
+    }
+    if (OPERATOR_ROOT.test(chain)) continue;
+    const root = chain.split(".")[0]!;
+    if (params.has(root) || seen.has(root)) {
+      if (seen.has(root)) continue;
+      return false;
+    }
+    const escaped = root.replace(/\$/g, "\\$");
+    const assign = new RegExp(`(?<![\\w$.])${escaped}\\s*=(?![=>])\\s*([^;]*?)(?:;|\\s*\\}\\s*$|$)`);
+    const rhs: string[] = [];
+    for (let i = 0; i < region.length; i++) {
+      if (new RegExp(`\\b(?:var|let|const)\\s+${escaped}\\s*;?\\s*$`).test(region[i]!) ) continue;
+      // `+=` and `++` change the value in ways this doesn't follow.
+      if (new RegExp(`(?<![\\w$.])${escaped}\\s*(?:[-+*/|&]=|\\+\\+|--)`).test(code(region[i]!))) return false;
+      const st = statementAt(region, i).text;
+      const m = assign.exec(st);
+      if (m && new RegExp(`(?<![\\w$.])${escaped}\\s*=(?![=>])`).test(code(region[i]!))) rhs.push(m[1]!);
+    }
+    if (!rhs.length) return false;
+    const nested = new Set(seen).add(root);
+    const own = rhs.filter((r) => !new RegExp(`(?<![\\w$.])${escaped}(?![\\w$])`).test(code(r)));
+    if (!own.length) return false;
+    // Assignments that only extend the name itself (`p = '"' + p + '"'`) add nothing new.
+    for (const r of own) if (!operatorOnly(r, region, params, nested, depth + 1)) return false;
+  }
+  return true;
+}
+
+/** The command argument at the flagged place and the lines above it, if the whole value is operator data. */
+async function operatorCommand(f: Finding, root: string): Promise<string | undefined> {
+  const abs = isAbsolute(f.location.path) ? f.location.path : join(root, f.location.path);
+  const lines = await linesOf(abs);
+  const at = f.location.startLine - 1;
+  if (!lines || !lines[at]) return undefined;
+  const col = (f.location.startColumn ?? 1) - 1;
+  const statement = statementAt(lines, at).text;
+  const first = lines[at]!.trim();
+  // The command is the first argument of the exec call; read it from the flagged column.
+  const from = lines[at]!.slice(col);
+  const arg = firstArgument(`${statementAt([from, ...lines.slice(at + 1)], 0).text})`);
+  if (!arg || !COMMAND_SINKS.test(first) && !COMMAND_SINKS.test(statement)) return undefined;
+  const region = lines.slice(regionStart(lines, at), at + 1).map((l, i, all) => (i === all.length - 1 ? "" : l));
+  const params = parameterNames(lines.slice(regionStart(lines, at), at + 1));
+  return operatorOnly(arg, region, params, new Set(), 0) ? `\`${arg.slice(0, MAX_REASON_SNIPPET)}\`` : undefined;
+}
+
+/** Lower JavaScript shell-command findings built only from operator or process data. Mutates in place. */
+export async function applyOperatorCommands(findings: Finding[], root: string): Promise<void> {
+  cache.clear();
+  for (const f of findings) {
+    if (f.ruleId !== "js-shell-formatted-command" || f.lowered) continue;
+    const lower = oneLower(f.severity);
+    if (lower === f.severity) continue;
+    const arg = await operatorCommand(f, root);
+    if (!arg) continue;
+    f.lowered = {
+      reason: `Every changing part of the command ${arg} comes from the process's own startup data or the app's config (\`process.argv\`, \`obj.args\`, \`__dirname\`), not from a parameter or a request. Whoever sets those already controls the machine. Lowered one level; check that none of those config values can be set by a user.`,
+      originalSeverity: f.severity,
+    };
+    f.severity = lower;
+  }
+  cache.clear();
+}
+
 /** Rules about a weak algorithm or random source, judged by what the value is for. */
 const WEAK_HASH = /-weak-hash$/;
 const WEAK_RANDOM = /-weak-random$/;

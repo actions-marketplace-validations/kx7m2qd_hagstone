@@ -710,18 +710,136 @@ async function decoratorCredential(lines: Lines, file: string, root: string, nam
   return undefined;
 }
 
+/** What a view may read off `request` without learning who is logged in. */
+const ANONYMOUS_ATTRS = /^(?:GET|POST|FILES|META|headers|body|method|content_type|scheme|path|build_absolute_uri|get_host|is_secure)$/;
+/** Decorators that neither identify the caller nor act for them. */
+const NEUTRAL_DECORATORS = /^(?:csrf_exempt|never_cache|cors|require_POST|require_GET|require_safe|require_http_methods)$/;
+
+/**
+ * True when nothing the view does depends on who is logged in, so a forged cross-site request gets
+ * nothing an attacker couldn't send directly. Every use of `request` must be accounted for: an
+ * anonymous attribute, a template render, or a hand-off to a project function that passes the same
+ * test or authenticates by header. Anything else (`request.user`, `login(request, ...)`, an unknown
+ * helper) is a no.
+ */
+async function ignoresLogin(lines: Lines, file: string, root: string, def: number, depth: number): Promise<boolean> {
+  const body = functionBody(lines, def);
+  if (!body) return false;
+  let top = def;
+  while (top > 0 && lines[top - 1]!.trim()) top--;
+  let authenticated = false;
+  for (const l of lines.slice(top, body.start)) {
+    if (!l.startsWith("@")) continue;
+    const name = /^@(?:\w+\.)*(\w+)/.exec(l)?.[1] ?? "";
+    if (NEUTRAL_DECORATORS.test(name)) continue;
+    if (!(await decoratorCredential(lines, file, root, name))) return false;
+    authenticated = true;
+  }
+  // Comments and the signature are not uses.
+  let text = body.text.map((l) => l.replace(/^\s*#.*$|\s#\s.*$/, "")).join("\n");
+  text = text.slice(text.search(/:[ \t]*\n/) + 1);
+  if (COOKIE_IDENTITY.test(text) || /COOKIE/.test(text)) return false;
+  // The header decorator vouches for the caller; the body was just checked for session use.
+  if (authenticated) return true;
+  for (const m of text.matchAll(/\brequest\b/g)) {
+    const after = text.slice(m.index + m[0].length);
+    const attr = /^\.(\w+)/.exec(after)?.[1];
+    if (attr) {
+      if (!ANONYMOUS_ATTRS.test(attr)) return false;
+      continue;
+    }
+    const callee = /([\w.]+)\(\s*$/.exec(text.slice(0, m.index))?.[1];
+    if (!callee || !/^\s*[,)]/.test(after)) return false;
+    if (callee === "render") continue;
+    if (depth === 0 || callee.includes(".")) return false;
+    let followed = false;
+    for (const candidate of [file, ...pythonImportFiles(lines, callee, root)]) {
+      const other = await linesOf(candidate);
+      const at = other?.findIndex((l) => new RegExp(`^(?:async )?def\\s+${callee}\\s*\\(`).test(l)) ?? -1;
+      if (!other || at < 0) continue;
+      if (!(await ignoresLogin(other, candidate, root, at, depth - 1))) return false;
+      followed = true;
+      break;
+    }
+    if (!followed) return false;
+  }
+  return true;
+}
+
+/** A view that only picks, by method, which header-authenticated function gets the request. */
+async function onlyDispatches(lines: Lines, file: string, root: string, def: number): Promise<string[] | undefined> {
+  const body = functionBody(lines, def);
+  if (!body) return undefined;
+  const callees: string[] = [];
+  const text = body.text.slice(body.text.findIndex((l) => /:\s*$/.test(l)) + 1);
+  for (const l of text) {
+    if (!l.trim() || /^\s*#/.test(l) || /^\s*(?:(?:el)?if request\.method == ["']\w+["']|else):\s*$/.test(l)) continue;
+    const callee = /^\s*return (\w+)\(request(?:, \w+)*\)\s*$/.exec(l)?.[1];
+    if (!callee) return undefined;
+    callees.push(callee);
+  }
+  for (const callee of callees) {
+    const at = lines.findIndex((l) => new RegExp(`^def\\s+${callee}\\s*\\(`).test(l));
+    if (at < 0 || !(await ignoresLogin(lines, file, root, at, 0))) return undefined;
+    let guarded = false;
+    for (let i = at - 1; i >= 0 && lines[i]!.trim(); i--) {
+      const name = /^@(?:\w+\.)*(\w+)/.exec(lines[i]!)?.[1];
+      if (name && !NEUTRAL_DECORATORS.test(name)) guarded ||= !!(await decoratorCredential(lines, file, root, name));
+    }
+    if (!guarded) return undefined;
+  }
+  return callees.length ? callees : undefined;
+}
+
+/**
+ * Why a forged request gains nothing against a CSRF-exempt Python view, or undefined if unsure. Not
+ * reading the login isn't enough on its own (a site-wide login could still protect the view), so each
+ * case needs its own proof.
+ */
+async function forgeryGainsNothing(f: Finding, root: string): Promise<string | undefined> {
+  if (f.ruleId !== "py-csrf-disabled") return undefined;
+  const abs = isAbsolute(f.location.path) ? f.location.path : join(root, f.location.path);
+  const lines = await linesOf(abs);
+  if (!lines) return undefined;
+  const start = f.location.startLine - 1;
+  const body = functionBody(lines, start);
+  // Only a view function: classes and `csrf_exempt(View.as_view())` are left as they are.
+  if (!body || !/^(?:async )?def\s/.test(lines[body.start]!)) return undefined;
+
+  const callees = await onlyDispatches(lines, abs, root, body.start);
+  if (callees) {
+    return `This view only passes the request to ${callees.map((c) => `\`${c}\``).join(", ")}, each of which identifies the caller by a header or API key that a forged cross-site request wouldn't carry. Lowered one level.`;
+  }
+  if (!(await ignoresLogin(lines, abs, root, body.start, 2))) return undefined;
+
+  const signature = body.text.slice(0, body.text.findIndex((l) => /:\s*$/.test(l)) + 1).join(" ");
+  const code = body.text.slice(body.text.findIndex((l) => /:\s*$/.test(l)) + 1).join("\n").replace(/^\s*#.*$/gm, "");
+  const uses = [...code.matchAll(/\brequest\b(\.\w+)?/g)].map((m) => m[1]);
+  const postOnly = lines.slice(start, body.start).some((l) => /require_POST|require_http_methods/.test(l));
+  // CSRF protection never checks GET, so on a view that reads only the query string it changes nothing.
+  if (!postOnly && uses.includes(".GET") && uses.every((u) => u === ".GET" || u === ".META" || u === ".path" || u === undefined) && !/\brequest\s*,\s*(?!["'])/.test(code.replace(/render\(request,/g, ""))) {
+    return "This view reads only the query string, which CSRF protection never checks (a GET request is always let through), so the exemption changes nothing here. Lowered one level; if it writes data on GET, that is the thing to fix.";
+  }
+  const secret = [...signature.matchAll(/(\w+)\s*:\s*([\w.]+)/g)].find(([, name, type]) => /UUID$/.test(type!) || /(?:^|_)(?:key|token|secret)$/.test(name!))?.[1];
+  if (secret && new RegExp(`\\b${secret}\\b`).test(code)) {
+    return `The request has to carry \`${secret}\` in its URL and the view never uses the logged-in user, so whoever can forge it can also send it directly. Lowered one level; confirm \`${secret}\` is hard to guess and no site-wide login protects this route.`;
+  }
+  return undefined;
+}
+
 /** Lower CSRF findings on views that authenticate without cookies. Mutates in place. */
 export async function applyCsrfContext(findings: Finding[], root: string): Promise<void> {
   cache.clear();
   for (const f of findings) {
     if (f.category !== "code" || f.lowered) continue;
-    const credential = await ownCredential(f, root);
     const lower = oneLower(f.severity);
-    if (!credential || lower === f.severity) continue;
-    f.lowered = {
-      reason: `The caller is identified by a header or API key, not the session cookie: ${credential}. A forged cross-site request wouldn't carry it. Lowered one level; confirm nothing it calls falls back to the logged-in session.`,
-      originalSeverity: f.severity,
-    };
+    if (lower === f.severity) continue;
+    const credential = await ownCredential(f, root);
+    const reason = credential
+      ? `The caller is identified by a header or API key, not the session cookie: ${credential}. A forged cross-site request wouldn't carry it. Lowered one level; confirm nothing it calls falls back to the logged-in session.`
+      : await forgeryGainsNothing(f, root);
+    if (!reason) continue;
+    f.lowered = { reason, originalSeverity: f.severity };
     f.severity = lower;
   }
   cache.clear();

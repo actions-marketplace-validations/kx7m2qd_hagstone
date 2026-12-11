@@ -495,3 +495,53 @@ describe("shell commands built only from operator or process data", () => {
       expect(await severity(body)).toBe("medium");
   });
 });
+
+describe("CSRF-exempt views where a forged request gains nothing", () => {
+  let root: string;
+  beforeAll(async () => {
+    root = await mkdtemp(join(tmpdir(), "hagstone-csrf-"));
+    await writeFile(join(root, "decorators.py"), `def authorize(f):\n    def wrapper(request, *a):\n        key = request.headers["X-Api-Key"]\n        return f(request, *a)\n    return wrapper\n`);
+  });
+  afterAll(async () => {
+    await rm(root, { recursive: true, force: true });
+  });
+
+  const severity = async (source: string) => {
+    await writeFile(join(root, "v.py"), source);
+    const f = finding("py-csrf-disabled", "v.py", source.split("\n").indexOf("@csrf_exempt") + 1, "@csrf_exempt");
+    await applyCsrfContext([f], root);
+    return f.severity;
+  };
+  const view = (body: string, signature = "request, code: UUID", extra = "") => `@csrf_exempt\ndef v(${signature}):\n${body}\n${extra}`;
+  const dispatcher = (deco: string) =>
+    `from decorators import authorize\n\n@csrf_exempt\ndef v(request, code):\n    if request.method == "POST":\n        return create(request, code)\n\n    return show(request, code)\n\n\n${deco}\ndef create(request, code):\n    return ok()\n\n\n@authorize\ndef show(request, code):\n    return ok()\n`;
+
+  it("lowers a secret-URL callback, a query-only view and a dispatcher to guarded functions", async () => {
+    for (const source of [
+      view('    n = Note.objects.get(code=code)\n    n.error = request.POST["error"]\n    return HttpResponse()'),
+      view('    form = SearchForm(request.GET)\n    return render(request, "r.html", {})', "request"),
+      view("    p = Project.objects.get(ping_key=ping_key)\n    return ping(request, p)", "request, ping_key: str", "\ndef ping(request, p):\n    return ok(request.body, request.META)\n"),
+      dispatcher("@authorize"),
+    ])
+      expect(await severity(source), source).toBe("low");
+  });
+
+  it("keeps it when a forged request could matter, or it can't tell", async () => {
+    for (const source of [
+      // A site-wide login could protect this one, and the id is guessable.
+      view('    Note.objects.get(id=request.POST["id"]).delete()', "request"),
+      view('    Note.objects.get(id=pk).delete()\n    return ok(request.POST)', "request, pk: int"),
+      view("    Note.objects.filter(owner=request.user, code=code).delete()"),
+      view('    user = authenticate(code, request.POST["u"])\n    login(request, user)'),
+      view("    return unknown_helper(request, code)"),
+      view("    return self.handle(request, code)"),
+      view("    r = request\n    return ok(code)"),
+      view('    return ok(code, request.META["HTTP_COOKIE"])'),
+      view("    return remove(request, code)", "request, code: UUID", "\ndef remove(request, code):\n    request.user.delete()\n"),
+      "@csrf_exempt\n@login_required\ndef v(request, code: UUID):\n    return ok(code)\n",
+      "@csrf_exempt\n@some_decorator\ndef v(request, code: UUID):\n    return ok(code)\n",
+      dispatcher("@unknown_guard"),
+    ])
+      expect(await severity(source), source).toBe("medium");
+  });
+});

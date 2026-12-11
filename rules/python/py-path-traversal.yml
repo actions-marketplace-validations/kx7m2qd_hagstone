@@ -51,6 +51,9 @@ rules:
       - pattern: os.path.basename(...)
       - pattern: werkzeug.utils.secure_filename(...)
       - pattern: int(...)
+      # A hex digest is only 0-9a-f, whatever was hashed: it can't name another folder.
+      - pattern: hashlib.$HASH(...).hexdigest()
+      - pattern: hmac.new(...).hexdigest()
       # A Django query with the value in it is a queryset, not a path (`qs.exists()` asks the database).
       - pattern: $MODEL.objects.$QUERY(...)
       # ...and so is a query on a queryset held in a variable (`suggestions.filter(email=e).exists()`).

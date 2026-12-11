@@ -87,3 +87,53 @@ app.get('/user-prefix', (req, res) => {
   // ruleid: js-open-redirect
   res.redirect(`${req.query.base}/home`);
 });
+
+// A Location header on a 201 Created response names the new resource; it doesn't redirect.
+app.post('/files', (req, res) => {
+  const saved = save(req.body);
+  res.status(201);
+  // ok: js-open-redirect
+  res.set('Location', req.query.url);
+  res.json(saved);
+});
+
+// A 3xx status still redirects, and so does a header with no status set before it.
+app.post('/jump', (req, res) => {
+  res.status(302);
+  // ruleid: js-open-redirect
+  res.set('Location', req.query.url);
+  res.end();
+});
+
+app.get('/jump2', (req, res) => {
+  // ruleid: js-open-redirect
+  res.setHeader('Location', req.query.url);
+  res.statusCode = 302;
+  res.end();
+});
+
+// A 2xx status set in one branch doesn't cover a redirect made later in another.
+app.get('/jump3', (req, res) => {
+  if (req.query.ok) {
+    res.status(200);
+    res.json({});
+    return;
+  }
+  // ruleid: js-open-redirect
+  res.set('Location', req.query.url);
+  res.status(302).end();
+});
+
+// Request data only after `?`: the site comes from configuration.
+app.get('/dashboard', (req, res) => {
+  const qs = new URLSearchParams(req.query).toString();
+  // ok: js-open-redirect
+  res.redirect(`${process.env.DASHBOARD_URL}${qs ? '?' + qs : ''}`);
+});
+
+// The query string can't carry the host, but the start of the URL still can.
+app.get('/dashboard2', (req, res) => {
+  const qs = new URLSearchParams(req.query).toString();
+  // ruleid: js-open-redirect
+  res.redirect(`${req.query.base}${qs ? '?' + qs : ''}`);
+});

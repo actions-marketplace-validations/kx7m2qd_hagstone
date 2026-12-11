@@ -71,3 +71,30 @@ class ProductViewSet(viewsets.ReadOnlyModelViewSet):
 class AdminOrderViewSet(viewsets.ModelViewSet):
     # ok: py-admin-route-without-auth
     permission_classes = [IsAdminUser]
+
+
+# FastAPI: a dependency that resolves the caller guards the route.
+# ok: py-admin-route-without-auth
+@router.post("/admin/config")
+async def update_admin_config(request: Request, form_data: dict, user=Depends(get_admin_user)):
+    return form_data
+
+
+# ok: py-admin-route-without-auth
+@router.get("/admin/stats")
+async def admin_stats(current=Security(get_current_active_user, scopes=["admin"])):
+    return {}
+
+
+# A database session is not a check on the caller.
+# ruleid: py-admin-route-without-auth
+@router.post("/admin/reset")
+async def admin_reset(db=Depends(get_db)):
+    return {}
+
+
+# `get_session` hands out a database session, not the caller.
+# ruleid: py-admin-route-without-auth
+@router.post("/admin/purge")
+async def admin_purge(db=Depends(get_session)):
+    return {}

@@ -64,6 +64,13 @@ rules:
               metavariable: $P
               regex: ^\{\}[?#]
       - pattern: int(...)
+      # "{}?{}".format(path, query): the second value only fills the query string.
+      - patterns:
+          - pattern: '"$P".format($A, $Q)'
+          - metavariable-regex:
+              metavariable: $P
+              regex: ^\{\}[?#]\{\}$
+          - focus-metavariable: $Q
       # A model instance from the ORM: redirect() uses its get_absolute_url().
       - pattern: $M.objects.$F(...)
       # A fixed path or host prefix keeps the target on this site ("/docs/" + page). A bare "/" does

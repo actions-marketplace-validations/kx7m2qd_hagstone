@@ -458,6 +458,120 @@ export async function applyFixedMessages(findings: Finding[], root: string): Pro
   cache.clear();
 }
 
+/**
+ * A JavaScript shell command whose every non-literal part comes from the process's own startup data
+ * (`process.argv`, `process.env`, `__dirname`, `os.homedir()`) or from the application's own config object
+ * (`obj.args.x`, `this.config.x`), not from a function parameter, a request or a file name. Whoever sets those
+ * already controls the machine the command runs on. Followed through assignments in the same function (80
+ * lines up); a name it can't trace, a parameter, or a call it doesn't know keeps the finding as it is.
+ */
+const COMMAND_SINKS = /(?:^|[^\w$])(?:exec|execSync)\s*\(/;
+const KEYWORDS = new Set(["typeof", "null", "true", "false", "undefined", "new", "var", "let", "const", "return", "void", "in", "of"]);
+const OPERATOR_ROOT = /^(?:process\.(?:argv|env|execPath|cwd|platform|arch|version)\b|__dirname$|__filename$|(?:obj|this|self)\.(?:args|config|settings|parentpath|datapath)\b|(?:os)\.[A-Za-z]+$)/;
+/** Pure helpers: the call adds nothing the arguments don't. */
+const PURE_CALLS = /^(?:(?:require\('path'\)|require\("path"\)|path|obj\.path|require\('os'\)|require\("os"\)|os)\.(?:join|dirname|basename|resolve|normalize|extname|platform|homedir|tmpdir|userInfo|arch|hostname|type|release)|String|toString|Number|parseInt|require)$/;
+const MEMBER = /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*/;
+
+/** Variable names that are parameters of some function written in these lines. */
+function parameterNames(region: Lines): Set<string> {
+  const names = new Set<string>();
+  for (const l of region) {
+    for (const m of code(l).matchAll(/function\s*[\w$]*\s*\(([^)]*)\)|\(([^()]*)\)\s*=>|(?<![\w$.)])([A-Za-z_$][\w$]*)\s*=>/g)) {
+      for (const n of (m[1] ?? m[2] ?? m[3] ?? "").split(/[,\s=]+/)) if (n) names.add(n.replace(/^\.\.\./, ""));
+    }
+    for (const m of l.matchAll(/\bfor\s*\(\s*(?:var|let|const)\s+\[?\s*([A-Za-z_$][\w$]*)/g)) names.add(m[1]!);
+    for (const m of l.matchAll(/\bcatch\s*\(\s*([A-Za-z_$][\w$]*)\s*\)/g)) names.add(m[1]!);
+  }
+  return names;
+}
+
+/** What each part of `expr` comes from; true only if all of it is operator or process data, or a fixed string. */
+function operatorOnly(expr: string, region: Lines, params: Set<string>, seen: Set<string>, depth: number): boolean {
+  if (depth > 4) return false;
+  // Strings are fixed text, except what a template literal interpolates.
+  let rest = expr.replace(/(["'])(?:\\.|(?!\1).)*\1/g, " ");
+  rest = rest.replace(/`((?:\\.|[^`\\])*)`/g, (_, body: string) => [...body.matchAll(/\$\{([^}]*)\}/g)].map((m) => ` ${m[1]} `).join(" "));
+  if (/[`'"]/.test(rest)) return false;
+  let at = 0;
+  while (at < rest.length) {
+    const ch = rest[at]!;
+    if (!/[A-Za-z_$]/.test(ch)) {
+      at++;
+      continue;
+    }
+    const chain = MEMBER.exec(rest.slice(at))![0];
+    at += chain.length;
+    // A chain preceded by `.` or `)` is a method on a value already checked (`x.indexOf`, `f().length`).
+    if (at - chain.length > 0 && /[.)\]]/.test(rest[at - chain.length - 1]!)) continue;
+    if (KEYWORDS.has(chain)) continue;
+    const call = /^\s*\(/.test(rest.slice(at));
+    if (call) {
+      if (!PURE_CALLS.test(chain)) return false;
+      continue;
+    }
+    if (OPERATOR_ROOT.test(chain)) continue;
+    const root = chain.split(".")[0]!;
+    if (params.has(root) || seen.has(root)) {
+      if (seen.has(root)) continue;
+      return false;
+    }
+    const escaped = root.replace(/\$/g, "\\$");
+    const assign = new RegExp(`(?<![\\w$.])${escaped}\\s*=(?![=>])\\s*([^;]*?)(?:;|\\s*\\}\\s*$|$)`);
+    const rhs: string[] = [];
+    for (let i = 0; i < region.length; i++) {
+      if (new RegExp(`\\b(?:var|let|const)\\s+${escaped}\\s*;?\\s*$`).test(region[i]!) ) continue;
+      // `+=` and `++` change the value in ways this doesn't follow.
+      if (new RegExp(`(?<![\\w$.])${escaped}\\s*(?:[-+*/|&]=|\\+\\+|--)`).test(code(region[i]!))) return false;
+      const st = statementAt(region, i).text;
+      const m = assign.exec(st);
+      if (m && new RegExp(`(?<![\\w$.])${escaped}\\s*=(?![=>])`).test(code(region[i]!))) rhs.push(m[1]!);
+    }
+    if (!rhs.length) return false;
+    const nested = new Set(seen).add(root);
+    const own = rhs.filter((r) => !new RegExp(`(?<![\\w$.])${escaped}(?![\\w$])`).test(code(r)));
+    if (!own.length) return false;
+    // Assignments that only extend the name itself (`p = '"' + p + '"'`) add nothing new.
+    for (const r of own) if (!operatorOnly(r, region, params, nested, depth + 1)) return false;
+  }
+  return true;
+}
+
+/** The command argument at the flagged place and the lines above it, if the whole value is operator data. */
+async function operatorCommand(f: Finding, root: string): Promise<string | undefined> {
+  const abs = isAbsolute(f.location.path) ? f.location.path : join(root, f.location.path);
+  const lines = await linesOf(abs);
+  const at = f.location.startLine - 1;
+  if (!lines || !lines[at]) return undefined;
+  const col = (f.location.startColumn ?? 1) - 1;
+  const statement = statementAt(lines, at).text;
+  const first = lines[at]!.trim();
+  // The command is the first argument of the exec call; read it from the flagged column.
+  const from = lines[at]!.slice(col);
+  const arg = firstArgument(`${statementAt([from, ...lines.slice(at + 1)], 0).text})`);
+  if (!arg || !COMMAND_SINKS.test(first) && !COMMAND_SINKS.test(statement)) return undefined;
+  const region = lines.slice(regionStart(lines, at), at + 1).map((l, i, all) => (i === all.length - 1 ? "" : l));
+  const params = parameterNames(lines.slice(regionStart(lines, at), at + 1));
+  return operatorOnly(arg, region, params, new Set(), 0) ? `\`${arg.slice(0, MAX_REASON_SNIPPET)}\`` : undefined;
+}
+
+/** Lower JavaScript shell-command findings built only from operator or process data. Mutates in place. */
+export async function applyOperatorCommands(findings: Finding[], root: string): Promise<void> {
+  cache.clear();
+  for (const f of findings) {
+    if (f.ruleId !== "js-shell-formatted-command" || f.lowered) continue;
+    const lower = oneLower(f.severity);
+    if (lower === f.severity) continue;
+    const arg = await operatorCommand(f, root);
+    if (!arg) continue;
+    f.lowered = {
+      reason: `Every changing part of the command ${arg} comes from the process's own startup data or the app's config (\`process.argv\`, \`obj.args\`, \`__dirname\`), not from a parameter or a request. Whoever sets those already controls the machine. Lowered one level; check that none of those config values can be set by a user.`,
+      originalSeverity: f.severity,
+    };
+    f.severity = lower;
+  }
+  cache.clear();
+}
+
 /** Rules about a weak algorithm or random source, judged by what the value is for. */
 const WEAK_HASH = /-weak-hash$/;
 const WEAK_RANDOM = /-weak-random$/;
@@ -482,6 +596,31 @@ async function useContext(f: Finding, root: string): Promise<{ near: string; who
   };
 }
 
+/**
+ * A digest whose every use is the name of a rate-limit counter (`TokenBucket.authorize(f"pw-{h}", ...)`).
+ * Returns the first such line. Not for a digest of a password or one-time code: a weak hash of those
+ * must not sit in a counter store.
+ */
+function counterName(lines: Lines, at: number): string | undefined {
+  const assigned = /^(\s*)(\w+)\s*=\s*hashlib\.\w+\(\s*(\w+)?.*\.hexdigest\(\)\s*$/.exec(lines[at] ?? "");
+  if (!assigned) return undefined;
+  const [, pad, name, input] = assigned;
+  const source = [lines[at]!, ...lines.slice(regionStart(lines, at), at).filter((l) => input && new RegExp(`^\\s*${input}\\s*=`).test(l))];
+  if (source.some((l) => /passw|passwd|pwd|(?<![a-z])otp/i.test(l))) return undefined;
+  const use = new RegExp(`(?<![\\w.])${name}\\b`);
+  const counter = new RegExp(`(?:bucket|rate_?limit|throttl)[\\w.]*\\(\\s*f["'][\\w:.-]*\\{${name}\\}["']`, "i");
+  let first: string | undefined;
+  for (let i = at + 1; i < lines.length; i++) {
+    const line = lines[i]!;
+    if (!line.trim()) continue;
+    if (!line.startsWith(pad!)) break;
+    if (!use.test(line)) continue;
+    if (!counter.test(line)) return undefined;
+    first ??= line.trim();
+  }
+  return first;
+}
+
 async function purposeReason(f: Finding, root: string): Promise<string | undefined> {
   const weakHash = WEAK_HASH.test(f.ruleId);
   if (!weakHash && !WEAK_RANDOM.test(f.ruleId)) return undefined;
@@ -491,6 +630,12 @@ async function purposeReason(f: Finding, root: string): Promise<string | undefin
   // HTTP Digest authentication (RFC 2617/7616) computes HA1/HA2 with MD5: the protocol fixes the hash.
   if (weakHash && /realm/i.test(ctx.whole) && /\b(?:ha1|ha2|cnonce|nonce)\b/i.test(ctx.whole))
     return "Part of HTTP Digest authentication, which the protocol (RFC 2617) defines with MD5; the server decides the algorithm. Lowered one level; prefer servers that offer SHA-256 Digest or another scheme.";
+  if (weakHash) {
+    const abs = isAbsolute(f.location.path) ? f.location.path : join(root, f.location.path);
+    const counter = counterName((await linesOf(abs)) ?? [], f.location.startLine - 1);
+    if (counter)
+      return `The digest only names a rate-limit counter: \`${counter.slice(0, MAX_REASON_SNIPPET)}\`. Collisions would make two callers share a limit. Lowered one level.`;
+  }
   if (SECURITY_USE.test(text)) return undefined;
   const use = (weakHash ? NON_SECURITY_HASH : NON_SECURITY_RANDOM).exec(text)?.[0];
   if (!use) return undefined;
@@ -534,7 +679,7 @@ export async function applyCertificateChecks(findings: Finding[], root: string):
 
 /** The caller is identified by something a browser doesn't send on its own: a header, an API key or token. */
 const OWN_CREDENTIAL =
-  /request\.(?:headers(?:\.get\(|\[)\s*|META(?:\.get\(|\[)\s*)["'](?:authorization|http_authorization|x-api-key|http_x_api_key)["']|["']authorization["']\s+in\s+request\.headers|\b(?:(?:validate|verify|check|authenticate)_\w*(?:api_?key|api_?token|bearer|internal_api)\w*|get_basic_credentials)\s*\(/i;
+  /request\.(?:headers(?:\.get\(|\[)\s*|META(?:\.get\(|\[)\s*)["'](?:authorization|http_authorization|x-api-key|http_x_api_key|x-[\w-]*(?:secret-token|signature|webhook-secret))["']|["'](?:authorization|x-api-key)["']\s+in\s+request\.headers|\b(?:(?:validate|verify|check|authenticate)_\w*(?:api_?key|api_?token|bearer|internal_api)\w*|get_basic_credentials)\s*\(/i;
 /** Anything that lets the browser's cookie identify the caller instead. */
 const COOKIE_IDENTITY = /\brequest\.(?:user|session|COOKIES|cookies)\b|\bcurrent_user\b|\bsession\[|\b(?:authenticate_user|login_required|login_user|permission_required|staff_member_required|user_passes_test)\b/;
 
@@ -567,7 +712,150 @@ async function ownCredential(f: Finding, root: string): Promise<string | undefin
   const text = body.text.map((l) => l.replace(/^\s*#.*$|\s#\s.*$/, ""));
   if (text.some((l) => COOKIE_IDENTITY.test(l))) return undefined;
   const at = text.findIndex((l) => OWN_CREDENTIAL.test(l));
-  return at < 0 ? undefined : `\`${text[at]!.trim().slice(0, MAX_REASON_SNIPPET)}\` (${f.location.path}:${body.start + at + 1})`;
+  if (at >= 0) return `\`${text[at]!.trim().slice(0, MAX_REASON_SNIPPET)}\` (${f.location.path}:${body.start + at + 1})`;
+  // A decorator that does the authentication (`@authorize`), defined here or imported from the project.
+  for (const l of lines!.slice(top, body.start)) {
+    const name = /^\s*@(?:[\w]+\.)*(\w+)\s*(?:\(.*\))?\s*$/.exec(l)?.[1];
+    if (!name || name === "csrf_exempt") continue;
+    const found = await decoratorCredential(lines!, abs, root, name);
+    if (found) return found;
+  }
+  return undefined;
+}
+
+/** The credential line inside decorator `name`'s own code, when it reads a header or API key and never the session. */
+async function decoratorCredential(lines: Lines, file: string, root: string, name: string): Promise<string | undefined> {
+  for (const candidate of [file, ...pythonImportFiles(lines, name, root)]) {
+    const other = await linesOf(candidate);
+    const def = other?.findIndex((l) => new RegExp(`^def\\s+${name}\\s*\\(`).test(l)) ?? -1;
+    if (!other || def < 0) continue;
+    const body = functionBody(other, def);
+    if (!body) continue;
+    const text = body.text.map((l) => l.replace(/^\s*#.*$|\s#\s.*$/, ""));
+    if (text.some((l) => COOKIE_IDENTITY.test(l))) return undefined;
+    const at = text.findIndex((l) => OWN_CREDENTIAL.test(l));
+    if (at < 0) return undefined;
+    const rel = candidate.startsWith(root) ? candidate.slice(root.length).replace(/^[\\/]/, "").replace(/\\/g, "/") : candidate;
+    return `\`@${name}\`, which reads \`${text[at]!.trim().slice(0, MAX_REASON_SNIPPET)}\` (${rel}:${body.start + at + 1})`;
+  }
+  return undefined;
+}
+
+/** What a view may read off `request` without learning who is logged in. */
+const ANONYMOUS_ATTRS = /^(?:GET|POST|FILES|META|headers|body|method|content_type|scheme|path|build_absolute_uri|get_host|is_secure)$/;
+/** Decorators that neither identify the caller nor act for them. */
+const NEUTRAL_DECORATORS = /^(?:csrf_exempt|never_cache|cors|require_POST|require_GET|require_safe|require_http_methods)$/;
+
+/**
+ * True when nothing the view does depends on who is logged in, so a forged cross-site request gets
+ * nothing an attacker couldn't send directly. Every use of `request` must be accounted for: an
+ * anonymous attribute, a template render, or a hand-off to a project function that passes the same
+ * test or authenticates by header. Anything else (`request.user`, `login(request, ...)`, an unknown
+ * helper) is a no.
+ */
+async function ignoresLogin(lines: Lines, file: string, root: string, def: number, depth: number): Promise<boolean> {
+  const body = functionBody(lines, def);
+  if (!body) return false;
+  let top = def;
+  while (top > 0 && lines[top - 1]!.trim()) top--;
+  let authenticated = false;
+  for (const l of lines.slice(top, body.start)) {
+    if (!l.startsWith("@")) continue;
+    const name = /^@(?:\w+\.)*(\w+)/.exec(l)?.[1] ?? "";
+    if (NEUTRAL_DECORATORS.test(name)) continue;
+    if (!(await decoratorCredential(lines, file, root, name))) return false;
+    authenticated = true;
+  }
+  // Comments and the signature are not uses.
+  let text = body.text.map((l) => l.replace(/^\s*#.*$|\s#\s.*$/, "")).join("\n");
+  text = text.slice(text.search(/:[ \t]*\n/) + 1);
+  if (COOKIE_IDENTITY.test(text) || /COOKIE/.test(text)) return false;
+  // The header decorator vouches for the caller; the body was just checked for session use.
+  if (authenticated) return true;
+  for (const m of text.matchAll(/\brequest\b/g)) {
+    const after = text.slice(m.index + m[0].length);
+    const attr = /^\.(\w+)/.exec(after)?.[1];
+    if (attr) {
+      if (!ANONYMOUS_ATTRS.test(attr)) return false;
+      continue;
+    }
+    const callee = /([\w.]+)\(\s*$/.exec(text.slice(0, m.index))?.[1];
+    if (!callee || !/^\s*[,)]/.test(after)) return false;
+    if (callee === "render") continue;
+    if (depth === 0 || callee.includes(".")) return false;
+    let followed = false;
+    for (const candidate of [file, ...pythonImportFiles(lines, callee, root)]) {
+      const other = await linesOf(candidate);
+      const at = other?.findIndex((l) => new RegExp(`^(?:async )?def\\s+${callee}\\s*\\(`).test(l)) ?? -1;
+      if (!other || at < 0) continue;
+      if (!(await ignoresLogin(other, candidate, root, at, depth - 1))) return false;
+      followed = true;
+      break;
+    }
+    if (!followed) return false;
+  }
+  return true;
+}
+
+/** A view that only picks, by method, which header-authenticated function gets the request. */
+async function onlyDispatches(lines: Lines, file: string, root: string, def: number): Promise<string[] | undefined> {
+  const body = functionBody(lines, def);
+  if (!body) return undefined;
+  const callees: string[] = [];
+  const text = body.text.slice(body.text.findIndex((l) => /:\s*$/.test(l)) + 1);
+  for (const l of text) {
+    if (!l.trim() || /^\s*#/.test(l) || /^\s*(?:(?:el)?if request\.method == ["']\w+["']|else):\s*$/.test(l)) continue;
+    const callee = /^\s*return (\w+)\(request(?:, \w+)*\)\s*$/.exec(l)?.[1];
+    if (!callee) return undefined;
+    callees.push(callee);
+  }
+  for (const callee of callees) {
+    const at = lines.findIndex((l) => new RegExp(`^def\\s+${callee}\\s*\\(`).test(l));
+    if (at < 0 || !(await ignoresLogin(lines, file, root, at, 0))) return undefined;
+    let guarded = false;
+    for (let i = at - 1; i >= 0 && lines[i]!.trim(); i--) {
+      const name = /^@(?:\w+\.)*(\w+)/.exec(lines[i]!)?.[1];
+      if (name && !NEUTRAL_DECORATORS.test(name)) guarded ||= !!(await decoratorCredential(lines, file, root, name));
+    }
+    if (!guarded) return undefined;
+  }
+  return callees.length ? callees : undefined;
+}
+
+/**
+ * Why a forged request gains nothing against a CSRF-exempt Python view, or undefined if unsure. Not
+ * reading the login isn't enough on its own (a site-wide login could still protect the view), so each
+ * case needs its own proof.
+ */
+async function forgeryGainsNothing(f: Finding, root: string): Promise<string | undefined> {
+  if (f.ruleId !== "py-csrf-disabled") return undefined;
+  const abs = isAbsolute(f.location.path) ? f.location.path : join(root, f.location.path);
+  const lines = await linesOf(abs);
+  if (!lines) return undefined;
+  const start = f.location.startLine - 1;
+  const body = functionBody(lines, start);
+  // Only a view function: classes and `csrf_exempt(View.as_view())` are left as they are.
+  if (!body || !/^(?:async )?def\s/.test(lines[body.start]!)) return undefined;
+
+  const callees = await onlyDispatches(lines, abs, root, body.start);
+  if (callees) {
+    return `This view only passes the request to ${callees.map((c) => `\`${c}\``).join(", ")}, each of which identifies the caller by a header or API key that a forged cross-site request wouldn't carry. Lowered one level.`;
+  }
+  if (!(await ignoresLogin(lines, abs, root, body.start, 2))) return undefined;
+
+  const signature = body.text.slice(0, body.text.findIndex((l) => /:\s*$/.test(l)) + 1).join(" ");
+  const code = body.text.slice(body.text.findIndex((l) => /:\s*$/.test(l)) + 1).join("\n").replace(/^\s*#.*$/gm, "");
+  const uses = [...code.matchAll(/\brequest\b(\.\w+)?/g)].map((m) => m[1]);
+  const postOnly = lines.slice(start, body.start).some((l) => /require_POST|require_http_methods/.test(l));
+  // CSRF protection never checks GET, so on a view that reads only the query string it changes nothing.
+  if (!postOnly && uses.includes(".GET") && uses.every((u) => u === ".GET" || u === ".META" || u === ".path" || u === undefined) && !/\brequest\s*,\s*(?!["'])/.test(code.replace(/render\(request,/g, ""))) {
+    return "This view reads only the query string, which CSRF protection never checks (a GET request is always let through), so the exemption changes nothing here. Lowered one level; if it writes data on GET, that is the thing to fix.";
+  }
+  const secret = [...signature.matchAll(/(\w+)\s*:\s*([\w.]+)/g)].find(([, name, type]) => /UUID$/.test(type!) || /(?:^|_)(?:key|token|secret)$/.test(name!))?.[1];
+  if (secret && new RegExp(`\\b${secret}\\b`).test(code)) {
+    return `The request has to carry \`${secret}\` in its URL and the view never uses the logged-in user, so whoever can forge it can also send it directly. Lowered one level; confirm \`${secret}\` is hard to guess and no site-wide login protects this route.`;
+  }
+  return undefined;
 }
 
 /** Lower CSRF findings on views that authenticate without cookies. Mutates in place. */
@@ -575,13 +863,14 @@ export async function applyCsrfContext(findings: Finding[], root: string): Promi
   cache.clear();
   for (const f of findings) {
     if (f.category !== "code" || f.lowered) continue;
-    const credential = await ownCredential(f, root);
     const lower = oneLower(f.severity);
-    if (!credential || lower === f.severity) continue;
-    f.lowered = {
-      reason: `The caller is identified by a header or API key, not the session cookie: ${credential}. A forged cross-site request wouldn't carry it. Lowered one level; confirm nothing it calls falls back to the logged-in session.`,
-      originalSeverity: f.severity,
-    };
+    if (lower === f.severity) continue;
+    const credential = await ownCredential(f, root);
+    const reason = credential
+      ? `The caller is identified by a header or API key, not the session cookie: ${credential}. A forged cross-site request wouldn't carry it. Lowered one level; confirm nothing it calls falls back to the logged-in session.`
+      : await forgeryGainsNothing(f, root);
+    if (!reason) continue;
+    f.lowered = { reason, originalSeverity: f.severity };
     f.severity = lower;
   }
   cache.clear();

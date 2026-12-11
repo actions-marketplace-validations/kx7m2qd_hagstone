@@ -6,7 +6,8 @@ rules:
       An admin or internal endpoint has no authentication: a Flask route with no login decorator
       and no user check, or a DRF view that writes data with `permission_classes = [AllowAny]`.
       Anyone who finds the URL can use it. Add `@login_required` plus a role check (Flask), or
-      `IsAdminUser` / `IsAuthenticated` with object permissions (DRF).
+      `IsAdminUser` / `IsAuthenticated` with object permissions (DRF), or a dependency that checks the
+      caller (FastAPI: `user=Depends(get_admin_user)`).
     metadata:
       title: Admin endpoint without authentication
       cwe: ["CWE-306: Missing Authentication for Critical Function"]
@@ -25,7 +26,7 @@ rules:
           - metavariable-regex:
               metavariable: $PATH
               regex: ^/(api/)?(v\d+/)?(admin|administration|internal|manage|management|debug|ops|superuser)(/|$)
-          - pattern-not-regex: (?i)(login_required|requires?_auth|auth_required|authenticat|admin_required|roles?_(required|accepted)|permission|current_user|session\.get|session\[|jwt_required|verify_jwt|is_admin|is_staff|is_superuser|api_key|token_required|(?:admins?|staff|superusers?|users?|members?|owners?|authenticated|logged_in)_only\b|(?:staff|superusers?|users?|members?|owners?|authenticated|logged_in|scopes?|groups?)_required\b)
+          - pattern-not-regex: (?i)(login_required|requires?_auth|auth_required|authenticat|admin_required|roles?_(required|accepted)|permission|current_user|session\.get|session\[|jwt_required|verify_jwt|is_admin|is_staff|is_superuser|api_key|token_required|\b(?:Depends|Security)\(\s*[\w.]*(?:user|admin|auth|login|token|permission|role|scope|principal|current)\w*\s*[,)]|(?:admins?|staff|superusers?|users?|members?|owners?|authenticated|logged_in)_only\b|(?:staff|superusers?|users?|members?|owners?|authenticated|logged_in|scopes?|groups?)_required\b)
       - patterns:
           - pattern-inside: |
               class $C(..., $BASE, ...):

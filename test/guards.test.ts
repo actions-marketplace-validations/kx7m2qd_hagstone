@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Finding } from "../src/core/finding.js";
-import { applyCertificateChecks, applyCsrfContext, applyFixedMessages, applyGuards } from "../src/core/guards.js";
+import { applyCertificateChecks, applyCsrfContext, applyFixedMessages, applyGuards, applyOperatorCommands, applyPurpose } from "../src/core/guards.js";
 
 const finding = (ruleId: string, path: string, line: number, snippet: string): Finding => ({
   id: `${ruleId}:${path}:${line}`,
@@ -316,6 +316,34 @@ describe("CSRF exemption on a view that authenticates without cookies", () => {
       expect(await severity(body)).toBe("low");
   });
 
+  it("follows a decorator that reads an API key or webhook secret, in the file or imported", async () => {
+    await writeFile(join(root, "decorators.py"), `def authorize(f):\n    def wrapper(request, *a):\n        if "X-Api-Key" in request.headers:\n            key = request.headers["X-Api-Key"]\n        return f(request, *a)\n    return wrapper\n`);
+    const imported = `from decorators import authorize\n\n@cors("GET")\n@csrf_exempt\n@authorize\ndef pings(request, code):\n    return ok(code)\n`;
+    await writeFile(join(root, "api.py"), imported);
+    const f = finding("py-csrf-disabled", "api.py", 3, '@cors("GET")');
+    await applyCsrfContext([f], root);
+    expect(f.severity).toBe("low");
+    expect(f.lowered?.reason).toContain("@authorize");
+    expect(await severity('    t = request.headers.get("X-Telegram-Bot-Api-Secret-Token")\n    return ok(t)')).toBe("low");
+  });
+
+  it("keeps it when the decorator uses the session, or isn't found", async () => {
+    for (const deco of [
+      `def authorize(f):\n    def wrapper(request, *a):\n        key = request.headers.get("X-Api-Key") or request.session.get("key")\n        return f(request, *a)\n    return wrapper\n`,
+      `def authorize(f):\n    def wrapper(request, *a):\n        return f(request, *a)\n    return wrapper\n`,
+    ]) {
+      await writeFile(join(root, "decorators.py"), deco);
+      await writeFile(join(root, "api.py"), `from decorators import authorize\n\n@csrf_exempt\n@authorize\ndef pings(request, code):\n    return ok(code)\n`);
+      const f = finding("py-csrf-disabled", "api.py", 3, "@csrf_exempt");
+      await applyCsrfContext([f], root);
+      expect(f.severity).toBe("medium");
+    }
+    await writeFile(join(root, "api.py"), `from elsewhere import authorize\n\n@csrf_exempt\n@authorize\ndef pings(request, code):\n    return ok(code)\n`);
+    const f = finding("py-csrf-disabled", "api.py", 3, "@csrf_exempt");
+    await applyCsrfContext([f], root);
+    expect(f.severity).toBe("medium");
+  });
+
   it("keeps it when a decorator above or below requires a login", async () => {
     const body = '    return ok(request.headers.get("Authorization"))\n';
     for (const source of [`@csrf_exempt\n@login_required\ndef hook(request):\n${body}`, `@staff_member_required\n@csrf_exempt\ndef hook(request):\n${body}`]) {
@@ -423,5 +451,132 @@ describe("redirects to a route the app builds", () => {
       "def a():\n    return redirect(pick(request.args['n']))\n\ndef pick(n):\n    if n:\n        return n\n    return url_for('x')\n",
     ])
       expect(await severity(source)).toBe("medium");
+  });
+});
+
+describe("shell commands built only from operator or process data", () => {
+  let root: string;
+  beforeAll(async () => {
+    root = await mkdtemp(join(tmpdir(), "hagstone-operator-"));
+  });
+  afterAll(async () => {
+    await rm(root, { recursive: true, force: true });
+  });
+  /** The severity of the `exec` call in `body` after the pass. Column 1-based, at the call's first argument. */
+  const severity = async (body: string) => {
+    const source = `const child_process = require('child_process');\n${body}\n`;
+    await writeFile(join(root, "tool.js"), source);
+    const lines = source.split("\n");
+    const line = lines.findIndex((l) => l.includes("exec(")) + 1;
+    const f = finding("js-shell-formatted-command", "tool.js", line, lines[line - 1]!);
+    f.location.startColumn = lines[line - 1]!.indexOf("exec(") + 6;
+    await applyOperatorCommands([f], root);
+    return f.severity;
+  };
+
+  it("lowers commands whose changing parts are config, startup data or paths from them", async () => {
+    expect(await severity("function f(obj) {\n  const npm = (typeof obj.args.npmpath == 'string') ? obj.args.npmpath : 'npm';\n  child_process.exec(npm + ' view pkg', {}, cb);\n}")).toBe("low");
+    expect(await severity("function f() {\n  var p = require('path').join(__dirname, 'bin');\n  if (process.platform == 'win32') { p = p + '.exe'; }\n  child_process.exec('\"' + p + '\" --version', {}, cb);\n}")).toBe("low");
+    expect(await severity("function f() {\n  child_process.exec(`rm ${process.env.HOME}/x`, {}, cb);\n}")).toBe("low");
+  });
+
+  it("keeps parameters, request data and anything it can't trace", async () => {
+    for (const body of [
+      "function f(name) {\n  child_process.exec('rm ' + name, {}, cb);\n}",
+      "function f(req) {\n  child_process.exec('rm ' + req.query.file, {}, cb);\n}",
+      "function f(name) {\n  name = 'x';\n  child_process.exec('rm ' + name, {}, cb);\n}",
+      "function f() {\n  const n = readName();\n  child_process.exec('rm ' + n, {}, cb);\n}",
+      "function f() {\n  child_process.exec('rm ' + lookup(), {}, cb);\n}",
+      "function f() {\n  const v = process.env.A;\n  const w = v + other;\n  child_process.exec('rm ' + w, {}, cb);\n}",
+      "function f() {\n  let n = process.env.A;\n  n += req.query.x;\n  child_process.exec('rm ' + n, {}, cb);\n}",
+      "function f(opts) {\n  child_process.exec('rm ' + opts.file, {}, cb);\n}",
+      "function f(cb) {\n  const p = process.env.A;\n  list.forEach((p) => child_process.exec('rm ' + p, {}, cb));\n}",
+    ])
+      expect(await severity(body)).toBe("medium");
+  });
+});
+
+describe("CSRF-exempt views where a forged request gains nothing", () => {
+  let root: string;
+  beforeAll(async () => {
+    root = await mkdtemp(join(tmpdir(), "hagstone-csrf-"));
+    await writeFile(join(root, "decorators.py"), `def authorize(f):\n    def wrapper(request, *a):\n        key = request.headers["X-Api-Key"]\n        return f(request, *a)\n    return wrapper\n`);
+  });
+  afterAll(async () => {
+    await rm(root, { recursive: true, force: true });
+  });
+
+  const severity = async (source: string) => {
+    await writeFile(join(root, "v.py"), source);
+    const f = finding("py-csrf-disabled", "v.py", source.split("\n").indexOf("@csrf_exempt") + 1, "@csrf_exempt");
+    await applyCsrfContext([f], root);
+    return f.severity;
+  };
+  const view = (body: string, signature = "request, code: UUID", extra = "") => `@csrf_exempt\ndef v(${signature}):\n${body}\n${extra}`;
+  const dispatcher = (deco: string) =>
+    `from decorators import authorize\n\n@csrf_exempt\ndef v(request, code):\n    if request.method == "POST":\n        return create(request, code)\n\n    return show(request, code)\n\n\n${deco}\ndef create(request, code):\n    return ok()\n\n\n@authorize\ndef show(request, code):\n    return ok()\n`;
+
+  it("lowers a secret-URL callback, a query-only view and a dispatcher to guarded functions", async () => {
+    for (const source of [
+      view('    n = Note.objects.get(code=code)\n    n.error = request.POST["error"]\n    return HttpResponse()'),
+      view('    form = SearchForm(request.GET)\n    return render(request, "r.html", {})', "request"),
+      view("    p = Project.objects.get(ping_key=ping_key)\n    return ping(request, p)", "request, ping_key: str", "\ndef ping(request, p):\n    return ok(request.body, request.META)\n"),
+      dispatcher("@authorize"),
+    ])
+      expect(await severity(source), source).toBe("low");
+  });
+
+  it("keeps it when a forged request could matter, or it can't tell", async () => {
+    for (const source of [
+      // A site-wide login could protect this one, and the id is guessable.
+      view('    Note.objects.get(id=request.POST["id"]).delete()', "request"),
+      view('    Note.objects.get(id=pk).delete()\n    return ok(request.POST)', "request, pk: int"),
+      view("    Note.objects.filter(owner=request.user, code=code).delete()"),
+      view('    user = authenticate(code, request.POST["u"])\n    login(request, user)'),
+      view("    return unknown_helper(request, code)"),
+      view("    return self.handle(request, code)"),
+      view("    r = request\n    return ok(code)"),
+      view('    return ok(code, request.META["HTTP_COOKIE"])'),
+      view("    return remove(request, code)", "request, code: UUID", "\ndef remove(request, code):\n    request.user.delete()\n"),
+      "@csrf_exempt\n@login_required\ndef v(request, code: UUID):\n    return ok(code)\n",
+      "@csrf_exempt\n@some_decorator\ndef v(request, code: UUID):\n    return ok(code)\n",
+      dispatcher("@unknown_guard"),
+    ])
+      expect(await severity(source), source).toBe("medium");
+  });
+});
+
+describe("a weak hash that only names a rate-limit counter", () => {
+  let root: string;
+  beforeAll(async () => {
+    root = await mkdtemp(join(tmpdir(), "hagstone-counter-"));
+  });
+  afterAll(async () => {
+    await rm(root, { recursive: true, force: true });
+  });
+
+  const severity = async (body: string[]) => {
+    await writeFile(join(root, "m.py"), ["def authorize_login(email, password):", ...body.map((l) => `    ${l}`), ""].join("\n"));
+    const line = body.findIndex((l) => l.includes("hexdigest")) + 2;
+    const f = finding("py-weak-hash", "m.py", line, "h = hashlib.sha1(...)");
+    await applyPurpose([f], root);
+    return f.severity;
+  };
+  const salted = "salted = (email + settings.SECRET_KEY).encode()";
+  const digest = "h = hashlib.sha1(salted).hexdigest()";
+
+  it("lowers it", async () => {
+    expect(await severity([salted, digest, "", 'return TokenBucket.authorize(f"pw-{h}", 20, 3600)'])).toBe("low");
+  });
+
+  it("keeps it when the digest goes anywhere else, or is of a password", async () => {
+    for (const body of [
+      [salted, digest, 'save(h)', 'return TokenBucket.authorize(f"pw-{h}", 20, 3600)'],
+      [salted, digest, "return h"],
+      [salted, digest],
+      [salted, digest, 'return sign_token(f"pw-{h}")'],
+      ["salted = (password + settings.SECRET_KEY).encode()", digest, 'return TokenBucket.authorize(f"pw-{h}", 20, 3600)'],
+    ])
+      expect(await severity(body), body.join(" | ")).toBe("medium");
   });
 });

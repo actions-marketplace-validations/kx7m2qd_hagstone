@@ -167,9 +167,17 @@ function elsewhereSummary(elsewhere: ReportItem[]): string {
   return ["", "", `Not in a repository file (${elsewhere.length}):`, ...lines, ...more].join("\n");
 }
 
-export function checkOutput(items: ReportItem[], exitCode: number, elsewhere: ReportItem[] = []): { conclusion: string; title: string; summary: string } {
+/** What the scan could not check, from the SARIF the Scan step wrote. */
+export function notCheckedFromSarif(sarif: unknown): string[] {
+  const list = (sarif as { runs?: any[] })?.runs?.[0]?.properties?.hagstone?.notChecked;
+  return Array.isArray(list) ? list.map(String) : [];
+}
+
+export function checkOutput(items: ReportItem[], exitCode: number, elsewhere: ReportItem[] = [], notChecked: string[] = []): { conclusion: string; title: string; summary: string } {
   const all = [...items, ...elsewhere];
-  const counts = SEVERITY_ORDER.map((s) => `${all.filter((f) => f.severity === s).length} ${s}`).join(", ") + elsewhereSummary(elsewhere);
+  const counts = SEVERITY_ORDER.map((s) => `${all.filter((f) => f.severity === s).length} ${s}`).join(", ") +
+    notChecked.map((n) => `\n\nNot checked: ${safeText(n, 300)}`).join("") +
+    elsewhereSummary(elsewhere);
   if (exitCode === 0) return { conclusion: "success", title: `${all.length} finding${all.length === 1 ? "" : "s"}, none at or above fail-on`, summary: counts };
   if (exitCode === 1) return { conclusion: "failure", title: "Findings at or above fail-on", summary: counts };
   return { conclusion: "failure", title: "Scan error", summary: `Hagstone could not complete the scan (exit ${exitCode}). See the Scan step log.` };
@@ -223,8 +231,8 @@ async function paged(ctx: Ctx, path: string, maxPages = 30): Promise<any[]> {
   return all;
 }
 
-export async function postCheckRun(ctx: Ctx, headSha: string, items: ReportItem[], exitCode: number, elsewhere: ReportItem[] = []): Promise<void> {
-  const out = checkOutput(items, exitCode, elsewhere);
+export async function postCheckRun(ctx: Ctx, headSha: string, items: ReportItem[], exitCode: number, elsewhere: ReportItem[] = [], notChecked: string[] = []): Promise<void> {
+  const out = checkOutput(items, exitCode, elsewhere, notChecked);
   const anns = annotations(items);
   const first = anns.slice(0, ANNOTATION_BATCH);
   const output = { title: out.title, summary: out.summary };
@@ -274,6 +282,8 @@ export interface ReportOptions {
   event: any;
   sha: string;
   items: ReportItem[];
+  /** What the scan could not check; listed in the check run summary. */
+  notChecked?: string[];
   exitCode: number;
   checkRun: boolean;
   prComments: boolean;
@@ -299,7 +309,7 @@ export async function report(o: ReportOptions): Promise<void> {
   };
   if (o.checkRun) {
     try {
-      await postCheckRun(o.ctx, headSha, items, o.exitCode, elsewhere);
+      await postCheckRun(o.ctx, headSha, items, o.exitCode, elsewhere, o.notChecked);
       o.log(
         `Hagstone: check run posted (${Math.min(items.length, MAX_ANNOTATIONS)} annotations${elsewhere.length ? `; ${elsewhere.length} outside the repository listed in its summary` : ""}).`,
       );

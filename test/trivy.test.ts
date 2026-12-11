@@ -4,8 +4,11 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { DEFAULT_IGNORES } from "../src/core/ignore.js";
 import { hiddenByScope } from "../src/scan.js";
+import type { Finding } from "../src/core/finding.js";
 import {
+  groupSensitiveConfigMaps,
   isIacCandidate,
+  isNonKubernetesDoc,
   loadHardeningPolicy,
   normalizeTrivy,
   prepareIacCopy,
@@ -30,6 +33,26 @@ const misconfig = (over: Partial<TrivyMisconfig> = {}): TrivyMisconfig => ({
 const report = (...m: TrivyMisconfig[]): TrivyReport => ({ Results: [{ Target: "tf/main.tf", Misconfigurations: m }] });
 const policy = { hardening: { "AWS-0132": "CMK vs AWS-managed key" } };
 
+describe("isNonKubernetesDoc", () => {
+  const halo = 'apiVersion: v1alpha1\nkind: "Role"\nmetadata:\n  name: anonymous\nrules:\n  - verbs: ["*"]\n';
+  it("drops Kubernetes checks on an app's own Role-like format", () => {
+    expect(isNonKubernetesDoc(halo, 6)).toBe(true);
+  });
+  it("keeps real Kubernetes, CRDs, and anything it can't read", () => {
+    expect(isNonKubernetesDoc("apiVersion: rbac.authorization.k8s.io/v1\nkind: Role\n", 2)).toBe(false);
+    expect(isNonKubernetesDoc("apiVersion: v1\nkind: Pod\n", 2)).toBe(false);
+    expect(isNonKubernetesDoc("apiVersion: apps/v1\nkind: Deployment\n", 2)).toBe(false);
+    expect(isNonKubernetesDoc("apiVersion: argoproj.io/v1alpha1\nkind: Workflow\n", 2)).toBe(false);
+    expect(isNonKubernetesDoc("apiVersion: {{ .Values.api }}\nkind: Role\n", 2)).toBe(false);
+    expect(isNonKubernetesDoc("kind: Role\n", 1)).toBe(false);
+  });
+  it("reads the document the line is in", () => {
+    const multi = `apiVersion: apps/v1\nkind: Deployment\n---\n${halo}`;
+    expect(isNonKubernetesDoc(multi, 2)).toBe(false);
+    expect(isNonKubernetesDoc(multi, 9)).toBe(true);
+  });
+});
+
 describe("trivy normalizer", () => {
   it("maps a failed check into an iac Finding with what / why / fix", () => {
     const { findings } = normalizeTrivy(report(misconfig()), policy);
@@ -48,6 +71,14 @@ describe("trivy normalizer", () => {
     expect(f.title).toContain("(aws_security_group.web)");
     expect(f.message).toMatch(/unrestricted ingress.*stateful filtering.*Fix: Set a more restrictive cidr range\..*aws-0107/);
     expect(f.location.snippet).toBeUndefined();
+  });
+
+  it("reports one finding per ENV line that passes secrets, naming each variable", () => {
+    const env = (name: string) =>
+      misconfig({ ID: "DS-0031", Severity: "CRITICAL", Message: `Possible exposure of secret env "${name}" in ENV.`, CauseMetadata: { StartLine: 150, EndLine: 150 } });
+    const { findings } = normalizeTrivy(report(env("PGRST_JWT_SECRET"), env("LOCKBOX_MASTER_KEY"), env("PGRST_JWT_SECRET")), policy);
+    expect(findings).toHaveLength(1);
+    expect(findings[0]!.message).toContain('"PGRST_JWT_SECRET", "LOCKBOX_MASTER_KEY"');
   });
 
   it("ignores passed checks", () => {
@@ -195,5 +226,37 @@ describe("prepareIacCopy", () => {
       expect(isIacCandidate(n), n).toBe(true);
     for (const n of ["package.json", "package-lock.json", "tsconfig.base.json", "pnpm-lock.yaml", "app.js", "README.md"])
       expect(isIacCandidate(n), n).toBe(false);
+  });
+});
+
+describe("KSV-01010 across manifests", () => {
+  const cm = (path: string, keys: string, severity: "medium" | "high" = "medium") =>
+    ({
+      id: `${path}${keys}`,
+      engine: "trivy",
+      category: "iac",
+      ruleId: "KSV-01010",
+      title: "ConfigMap with sensitive content",
+      message: `ConfigMap 'x' in 'default' namespace stores sensitive contents in key(s) or value(s) '{${keys}}'.`,
+      severity,
+      location: { path, startLine: 1 },
+      cwe: [],
+      owasp: [],
+    }) as Finding;
+
+  it("reports the same keys once, naming the other files, and lowers non-credential keys with a reason", () => {
+    const out = groupSensitiveConfigMaps([
+      cm("k8s/knative.yml", '"kafka.bootstrap.servers"'),
+      cm("k8s/knative.yml", '"kafka.bootstrap.servers"'),
+      cm("k8s/minikube.yml", '"kafka.bootstrap.servers"'),
+      cm("k8s/openshift.yml", '"kafka.bootstrap.servers"'),
+      cm("k8s/db.yml", '"DB_PASSWORD"', "high"),
+    ]);
+    expect(out).toHaveLength(2);
+    expect(out[0]!.message).toContain("2 other files: k8s/minikube.yml, k8s/openshift.yml");
+    expect(out[0]!.severity).toBe("low");
+    expect(out[0]!.lowered?.reason).toContain("kafka.bootstrap.servers");
+    expect(out[1]!.severity).toBe("high");
+    expect(out[1]!.lowered).toBeUndefined();
   });
 });

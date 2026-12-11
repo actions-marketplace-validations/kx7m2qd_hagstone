@@ -38,3 +38,14 @@ app.get('/fixed', async (req, res) => {
   const r = await fetch('https://status.example.com/health');
   res.send(await r.text());
 });
+
+const needle = require('needle');
+app.get('/research', (req, res) => {
+  const url = req.query.url + req.query.symbol;
+  // ruleid: js-ssrf
+  return needle.get(url, (err, r, body) => res.send(body));
+});
+app.get('/quote', (req, res) => {
+  // ok: js-ssrf
+  return needle.get('https://quotes.example.com/' + req.query.symbol, (err, r, body) => res.send(body));
+});

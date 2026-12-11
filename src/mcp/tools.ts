@@ -21,8 +21,9 @@ const MAX_LIMIT = 200;
 const MAX_FILE_BYTES = 2 * 1024 * 1024;
 const CODE_ENGINES: EngineName[] = ["opengrep", "gitleaks", "trivy"];
 const DEP_ENGINES: EngineName[] = ["osv-scanner", "pkgrisk", "syft"];
+/** Files that declare or lock dependencies: when one changes, the dependency engines run on the whole project. */
 const MANIFEST =
-  /^(package\.json|package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?|requirements[^/]*\.txt|pyproject\.toml|Pipfile(\.lock)?|poetry\.lock|uv\.lock|setup\.py|setup\.cfg)$/;
+  /^(package\.json|package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?|requirements[^/]*\.txt|pyproject\.toml|Pipfile(\.lock)?|poetry\.lock|uv\.lock|pdm\.lock|pylock[^/]*\.toml|setup\.py|setup\.cfg|pom\.xml|[^/]*\.gradle(\.kts)?|[^/]*gradle\.lockfile|libs\.versions\.toml|verification-metadata\.xml|go\.mod|go\.sum|Cargo\.(toml|lock)|Gemfile(\.lock)?|gems\.locked|[^/]*\.gemspec|composer\.(json|lock)|packages\.lock\.json|packages\.config|[^/]*\.(cs|fs|vb)proj|pubspec\.(yaml|lock)|mix\.(exs|lock)|conan\.lock|renv\.lock)$/;
 
 export interface ToolDeps {
   /** Replaces the real scanner (tests). */
@@ -250,6 +251,7 @@ export function createTools(rootArg: string, deps: ToolDeps = {}): Tool[] {
             const r = await runScan(dest, {
               engines: codeEngines,
               reachability: false,
+              offline,
               ignoreFile: join(root, ".hagstoneignore"),
               includeTests,
               baseline: defaultBaselinePath(root),
@@ -284,6 +286,7 @@ export function createTools(rootArg: string, deps: ToolDeps = {}): Tool[] {
           warnings: parts.flatMap((p) => p.warnings),
           engines: parts.flatMap((p) => p.engines),
           hiddenInTests: parts.reduce((n, p) => n + (p.hiddenInTests ?? 0), 0),
+          hiddenDevDeps: parts.reduce((n, p) => n + (p.hiddenDevDeps ?? 0), 0),
           ...(parts.some((p) => p.baseline)
             ? {
                 baseline: {
@@ -300,6 +303,7 @@ export function createTools(rootArg: string, deps: ToolDeps = {}): Tool[] {
       last = new Map(result.findings.map((f) => [f.id, f]));
       const shown = result.findings.slice(0, limit);
       const failed = result.engines.filter((e) => !e.ok).map((e) => `${e.engine}: ${e.error ?? "failed"}`);
+      const notChecked = result.engines.flatMap((e) => (e.ok ? (e.unchecked ?? []) : []));
       return {
         root,
         scope: mode,
@@ -309,8 +313,10 @@ export function createTools(rootArg: string, deps: ToolDeps = {}): Tool[] {
         findings: shown.map(brief),
         ...(result.ignores.length ? { hagstoneignore: result.ignores } : {}),
         ...(failed.length ? { engine_errors: failed } : {}),
+        ...(notChecked.length ? { not_checked: notChecked } : {}),
         ...(result.warnings.length || notes.length ? { warnings: [...notes, ...result.warnings] } : {}),
         ...(result.hiddenInTests ? { hidden_in_tests: result.hiddenInTests } : {}),
+        ...(result.hiddenDevDeps ? { hidden_dev_only_dependencies: result.hiddenDevDeps } : {}),
         // Read-only: counts only. Agents can't change the baseline; a person runs `hagstone suppress`.
         ...(result.baseline?.baselined ? { baselined: result.baseline.baselined } : {}),
         ...(result.baseline?.suppressed ? { suppressed: result.baseline.suppressed } : {}),
@@ -373,7 +379,7 @@ export function createTools(rootArg: string, deps: ToolDeps = {}): Tool[] {
       const version = optString(args, "version")?.trim();
 
       const ref: PkgRef = { ecosystem, name, ...(version ? { version } : {}), direct: true, file: "(check_package)", line: 1 };
-      const out = await assessRefs([ref], [], deps.pkgrisk ?? {});
+      const out = await assessRefs([ref], [], { ...deps.pkgrisk, reportEstablishedLookalikes: true });
       const rules = new Set(out.findings.map((f) => f.ruleId));
       const unreachable = out.warnings.some((w) => w.includes("registry unreachable"));
       const verdict =

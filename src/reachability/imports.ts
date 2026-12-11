@@ -1,8 +1,10 @@
 /**
  * Static import extraction for JS/TS and Python. Regex-based on purpose: it only has to answer
  * "is package X imported anywhere?", and every mistake it makes must lean towards "imported"
- * (a wrong "unreachable" hides real risk; a wrong "reachable" only costs noise). So comments and
- * strings that look like imports count as imports.
+ * (a wrong "unreachable" hides real risk; a wrong "reachable" only costs noise). So strings that
+ * look like imports count as imports. JS comments and TypeScript type-only imports don't: they
+ * never load anything (`/** @type {import('x').Config} *\/` is how a JS config file names its type),
+ * and counting them made whole build toolchains look like production code.
  */
 
 export interface ImportHit {
@@ -36,7 +38,79 @@ const JS_STATIC = /(?:\bfrom|\bimport|\brequire(?:\.resolve)?)\s*\(?\s*(['"`])([
 // A call whose argument is not a plain string literal, or is a template that starts with `${`.
 const JS_DYNAMIC = /\b(?:require|import)\s*\(\s*(?!['")]|`(?!\$\{))/g;
 
-export function jsImports(text: string): FileImports {
+/** After one of these (or at the start), a `/` starts a regex literal, not a division. */
+const REGEX_BEFORE = /[(,=:[!&|?{};+\-*%<>~^]|\b(?:return|typeof|case|do|else|in|of|void|yield|await)$/;
+
+/**
+ * JS/TS source with comments blanked out (newlines kept, so line numbers stay right). Strings,
+ * template literals and regex literals are skipped over so `"http://x"` or `/\/*$/` isn't taken
+ * for a comment. When unsure whether a `/` starts a regex, it is treated as division: at worst a
+ * comment stays in, which only ever adds imports.
+ */
+export function stripJsComments(text: string): string {
+  let out = "";
+  let i = 0;
+  const n = text.length;
+  const blank = (s: string) => s.replace(/[^\n]/g, " ");
+  while (i < n) {
+    const c = text[i]!;
+    const next = text[i + 1];
+    if (c === "/" && next === "/") {
+      const end = text.indexOf("\n", i);
+      const stop = end === -1 ? n : end;
+      out += blank(text.slice(i, stop));
+      i = stop;
+      continue;
+    }
+    if (c === "/" && next === "*") {
+      const end = text.indexOf("*/", i + 2);
+      const stop = end === -1 ? n : end + 2;
+      out += blank(text.slice(i, stop));
+      i = stop;
+      continue;
+    }
+    if (c === "'" || c === '"' || c === "`") {
+      let j = i + 1;
+      while (j < n && text[j] !== c) {
+        if (text[j] === "\\") j++;
+        else if (c !== "`" && text[j] === "\n") break; // unterminated: stop at the line end
+        j++;
+      }
+      out += text.slice(i, j + 1);
+      i = j + 1;
+      continue;
+    }
+    if (c === "/") {
+      const before = out.trimEnd();
+      if (!before || REGEX_BEFORE.test(before.slice(-8))) {
+        let j = i + 1;
+        let inClass = false;
+        while (j < n && text[j] !== "\n") {
+          const d = text[j];
+          if (d === "\\") j++;
+          else if (d === "[") inClass = true;
+          else if (d === "]") inClass = false;
+          else if (d === "/" && !inClass) break;
+          j++;
+        }
+        if (j < n && text[j] === "/") {
+          out += text.slice(i, j + 1);
+          i = j + 1;
+          continue;
+        }
+      }
+    }
+    out += c;
+    i++;
+  }
+  return out;
+}
+
+/** `import type { A } from 'x'` / `export type { A } from 'x'`: erased at compile time, so they load nothing. */
+const TYPE_ONLY = /\b(?:import|export)\s+type\s+(?!from\b)[^;'"`]*?\bfrom\s*(['"])[^'"\n]+\1/g;
+
+export function jsImports(source: string): FileImports {
+  const text = stripJsComments(source).replace(TYPE_ONLY, (m) => m.replace(/[^\n]/g, " "));
   const imports: ImportHit[] = [];
   for (const m of text.matchAll(JS_STATIC)) {
     const spec = m[2] as string;

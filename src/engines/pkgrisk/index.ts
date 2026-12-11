@@ -24,10 +24,25 @@ export interface PkgriskOptions {
    */
   cacheDir?: string;
   sleep?: (ms: number) => Promise<void>;
+  /**
+   * Report a look-alike name even when the registry shows it is years old. A project scan skips
+   * those (the project has used that package for years); a check before installing a name an
+   * agent typed (`check_package`) keeps them: `expresss` is still most likely a typo for express.
+   */
+  reportEstablishedLookalikes?: boolean;
 }
 
 const HOUR = 3_600_000;
 const NEW_PACKAGE_MS = 30 * 24 * HOUR;
+/** `@scope/name` → `@scope`; unscoped names → "". */
+function scopeName(name: string): string {
+  return name.startsWith("@") && name.includes("/") ? name.slice(0, name.indexOf("/")).toLowerCase() : "";
+}
+
+/** A scope with a package at least this old (or a popular one) is an established publisher. */
+const ESTABLISHED_SCOPE_MS = 180 * 24 * HOUR;
+/** A package first published at least this long ago is not reported as a typosquat (registry data needed). */
+const ESTABLISHED_PACKAGE_MS = 2 * 365 * 24 * HOUR;
 const NEW_VERSION_MS = 72 * HOUR;
 const CONCURRENCY = 8;
 /** Give up on the registry after this many consecutive failures. */
@@ -111,7 +126,9 @@ export async function assessRefs(allRefs: PkgRef[], initialWarnings: string[], o
   for (const r of refs) {
     if (r.private || isAllowed(data, r.ecosystem, r.name)) continue;
     const m = data[r.ecosystem].match(r.name);
-    if (m) typos.push({ r, target: m.target });
+    // Only a scope's owners can publish into it: `@storybook/preact-vite` next to
+    // `@storybook/react-vite` comes from the same publisher, so it can't be a squat on it.
+    if (m && !(r.name.startsWith("@") && scopeName(r.name) === scopeName(m.target))) typos.push({ r, target: m.target });
   }
 
   // ---- network: registry lookups ----
@@ -126,6 +143,8 @@ export async function assessRefs(allRefs: PkgRef[], initialWarnings: string[], o
     for (const r of refs) {
       if (!isValidName(r.ecosystem, r.name)) continue;
       if (r.private && !r.direct) continue;
+      // The project publishes this workspace package itself, so the public name is its own.
+      if (r.workspace === "published") continue;
       if (!r.direct && popular(r)) continue;
       if (!targets.has(key(r.ecosystem, r.name))) targets.set(key(r.ecosystem, r.name), r);
     }
@@ -154,6 +173,19 @@ export async function assessRefs(allRefs: PkgRef[], initialWarnings: string[], o
       warnings.push(`pkgrisk: private package ${p} also exists on the public registry: dependency-confusion risk, make sure installs cannot fall back to it`);
     }
 
+    // npm scopes (`@astrojs/...`) only accept packages from the scope's owners. When the project
+    // already uses an established package from a scope, a new package in it comes from the same
+    // publisher: it is not the unknown-author risk pkg-new-package is about.
+    const scopeOf = (r: PkgRef) => (r.ecosystem === "npm" && r.name.startsWith("@") ? r.name.slice(0, r.name.indexOf("/")) : undefined);
+    const establishedScopes = new Set<string>();
+    for (const r of refs) {
+      const scope = scopeOf(r);
+      if (!scope || r.private) continue;
+      const c = records.get(key(r.ecosystem, r.name))?.created;
+      if (popular(r) || (c && now - Date.parse(c) >= ESTABLISHED_SCOPE_MS)) establishedScopes.add(scope);
+    }
+    let fromEstablishedScope = 0;
+
     for (const r of refs) {
       if (r.private) continue;
       const rec = records.get(key(r.ecosystem, r.name));
@@ -172,7 +204,10 @@ export async function assessRefs(allRefs: PkgRef[], initialWarnings: string[], o
         continue;
       }
       const created = rec.created ? Date.parse(rec.created) : Number.NaN;
-      if (!Number.isNaN(created) && now - created < NEW_PACKAGE_MS) {
+      const scope = scopeOf(r);
+      const isNew = !Number.isNaN(created) && now - created < NEW_PACKAGE_MS;
+      if (isNew && scope && establishedScopes.has(scope)) fromEstablishedScope++;
+      else if (isNew) {
         mk(
           "pkg-new-package",
           r,
@@ -199,10 +234,24 @@ export async function assessRefs(allRefs: PkgRef[], initialWarnings: string[], o
       }
       if (r.ecosystem === "PyPI" && rec.sdistOnly?.includes(version)) sdist.push({ r, version });
     }
+    if (fromEstablishedScope)
+      warnings.push(
+        `pkgrisk: ${fromEstablishedScope} new package reference${fromEstablishedScope === 1 ? "" : "s"} not reported: published under an npm scope the project already uses established packages from`,
+      );
   }
 
-  // ---- typosquats (same result online and offline) ----
+  // ---- typosquats ----
+  // A look-alike name that the registry says was first published years ago is an established package
+  // (nprogress vs progress, graphiql vs graphql): malicious typosquats are removed within days or weeks.
+  // Offline, or when the lookup failed, the name alone decides.
+  // The warning names them, so a skipped look-alike is never hidden: the user can check each one.
+  const establishedLookalikes: string[] = [];
   for (const { r, target } of typos) {
+    const created = records.get(key(r.ecosystem, r.name))?.created;
+    if (!opts.reportEstablishedLookalikes && created && now - Date.parse(created) >= ESTABLISHED_PACKAGE_MS) {
+      establishedLookalikes.push(`${r.name} (like ${target})`);
+      continue;
+    }
     mk(
       "pkg-typosquat",
       r,
@@ -210,6 +259,14 @@ export async function assessRefs(allRefs: PkgRef[], initialWarnings: string[], o
       `\`${r.name}\` (${r.ecosystem}) is not a popular package, but its name is very close to the popular \`${target}\`. ` +
         `Typosquats copy a well-known name to get installed by mistake and usually carry malware. ` +
         `Check the spelling: did you mean \`${target}\`? If \`${r.name}\` is really what you want, verify its publisher before installing.`,
+    );
+  }
+  if (establishedLookalikes.length) {
+    const n = establishedLookalikes.length;
+    const names = [...new Set(establishedLookalikes)].sort();
+    warnings.push(
+      `pkgrisk: ${n} package${n === 1 ? "" : "s"} with a name close to a popular one not reported as typosquat${n === 1 ? "" : "s"}, ` +
+        `first published over 2 years ago (new releases are still checked): ${names.slice(0, 10).join(", ")}${names.length > 10 ? `, and ${names.length - 10} more` : ""}`,
     );
   }
 

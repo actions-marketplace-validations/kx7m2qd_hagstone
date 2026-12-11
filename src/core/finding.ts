@@ -6,6 +6,8 @@ export type EngineName = "opengrep" | "osv-scanner" | "gitleaks" | "pkgrisk" | "
 
 /** Rule id shared by every known-vulnerable dependency finding (one finding per package version). */
 export const VULNERABLE_DEPENDENCY = "vulnerable-dependency";
+/** Rule id for a dependency its advisory database marks unmaintained (no known vulnerability). */
+export const UNMAINTAINED_DEPENDENCY = "unmaintained-dependency";
 
 export const SEVERITY_ORDER: readonly Severity[] = ["critical", "high", "medium", "low", "info"];
 
@@ -43,6 +45,11 @@ export interface Reachability {
   reason: string;
   /** Where the import or reference was found (reachable), or what blocked a verdict (unknown). */
   evidence?: { path: string; line: number };
+  /**
+   * dev-only only: the app's production dependencies install it too (only tooling uses it, but it
+   * ships). Such findings stay listed; dev-only findings without it aren't installed with the app.
+   */
+  installedInProduction?: boolean;
   /** Severity before an `unreachable` or `dev-only` verdict lowered it by one level. */
   originalSeverity?: Severity;
 }
@@ -73,10 +80,15 @@ export interface Finding {
   dependency?: DependencyInfo;
   /** Set on vulnerable-dependency findings for npm and PyPI. */
   reachability?: Reachability;
+  /**
+   * Set when the finding's location (a migration, documentation, a test) lowered it one level
+   * (src/core/context.ts). `--fail-on` still uses `originalSeverity`.
+   */
+  lowered?: { reason: string; originalSeverity: Severity };
   /** Source → sink steps for taint findings. */
   dataflow?: DataflowStep[];
-  /** Set when the file is test or example code (see src/core/scope.ts); absent for shipped code. */
-  scope?: "test" | "example";
+  /** Set when the file is test, example or dev-script code (see src/core/scope.ts); absent for shipped code. */
+  scope?: "test" | "example" | "tooling";
   /** Set on findings a baseline entry hides (src/core/baseline.ts); they are not in `findings`. */
   suppression?: { kind: "baseline" | "false-positive" | "accepted-risk"; reason?: string; date: string; expires?: string };
   /** Why a finding a baseline entry matched is reported again (expired, new advisory, got worse). */
@@ -130,11 +142,12 @@ export function severityAtLeast(s: Severity, threshold: Severity): boolean {
  * "unreachable" verdict lowers what a finding shows but not what blocks a build.
  */
 export function gateSeverity(f: Finding, trustReachability = false): Severity {
+  if (f.lowered) return f.lowered.originalSeverity;
   return trustReachability ? f.severity : (f.reachability?.originalSeverity ?? f.severity);
 }
 
 /** Findings reachability lowered sort after the rest of their severity. */
-const lowered = (f: Finding) => Number(f.reachability?.status === "unreachable" || f.reachability?.status === "dev-only");
+const lowered = (f: Finding) => Number(!!f.lowered || f.reachability?.status === "unreachable" || f.reachability?.status === "dev-only");
 
 export function sortFindings(findings: Finding[]): Finding[] {
   return [...findings].sort(

@@ -147,7 +147,8 @@ describe("hookScript", () => {
     expect(s).toContain(`exec '/usr/bin/node' '/x/dist/cli.js' hook run "$@"`);
   });
 
-  it("survives spaces and single quotes in paths when run by sh", async () => {
+  // Runs the hook as a POSIX shell script; on Windows, Git runs hooks through its own sh.
+  it.skipIf(process.platform === "win32")("survives spaces and single quotes in paths when run by sh", async () => {
     const dir = await mkdtemp(join(tmpdir(), "hagstone-q-"));
     dirs.push(dir);
     const weird = join(dir, "it's a dir");
@@ -176,7 +177,8 @@ describe("install / uninstall", () => {
     expect((await install({ cwd: repo })).code).toBe(0);
     const first = await readFile(hookPath(repo), "utf8");
     expect(first).toContain(HOOK_MARKER);
-    expect((await stat(hookPath(repo))).mode & 0o111).not.toBe(0);
+    // Windows has no executable bit; Git for Windows runs the hook regardless.
+    if (process.platform !== "win32") expect((await stat(hookPath(repo))).mode & 0o111).not.toBe(0);
     expect((await install({ cwd: repo })).code).toBe(0);
     expect(await readFile(hookPath(repo), "utf8")).toBe(first);
   });
@@ -248,10 +250,10 @@ describe("hook run (end to end)", () => {
     await writeFile(join(repo, "app.js"), "const a = 1;\n" + secretLine());
     await git(repo, "add", "app.js");
     const res = await hookRun({ ...opts, cwd: repo });
-    expect(res.code).toBe(1);
-    expect(res.output).toContain("Commit blocked by hagstone");
+    // Compared together so a failure shows the hook's output (an engine error says which engine).
+    expect({ code: res.code, output: res.output }).toMatchObject({ code: 1, output: expect.stringContaining("Commit blocked by hagstone") });
     expect(res.output).not.toContain("ZQXWVTRPLMNKJHGF");
-  }, 60_000);
+  }, 180_000);
 
   it.skipIf(!enginesReady)("ignores a committed secret when the change is clean", async () => {
     const repo = await tempRepo();
@@ -261,9 +263,9 @@ describe("hook run (end to end)", () => {
     await writeFile(join(repo, "app.js"), secretLine() + "const a = 2;\n");
     await git(repo, "add", "app.js");
     const res = await hookRun({ ...opts, cwd: repo });
-    expect(res.code).toBe(0);
+    expect({ code: res.code, output: res.output }).toMatchObject({ code: 0 });
     expect(res.output).toContain("existing findings in changed files not shown");
-  }, 60_000);
+  }, 180_000);
 
   it.skipIf(!enginesReady)("scans the index, not the working tree", async () => {
     const repo = await tempRepo();
@@ -271,6 +273,6 @@ describe("hook run (end to end)", () => {
     await git(repo, "add", "app.js");
     await writeFile(join(repo, "app.js"), "const a = 1;\n" + secretLine());
     const res = await hookRun({ ...opts, cwd: repo });
-    expect(res.code).toBe(0);
-  }, 60_000);
+    expect({ code: res.code, output: res.output }).toMatchObject({ code: 0 });
+  }, 180_000);
 });

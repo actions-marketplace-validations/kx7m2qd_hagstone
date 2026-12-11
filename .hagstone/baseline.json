@@ -1,0 +1,39 @@
+{
+  "schema": 1,
+  "hagstoneVersion": "0.7.0",
+  "entries": [
+    {
+      "id": "78e46fa1ab1293dfc7398f905a6218ce",
+      "kind": "false-positive",
+      "engine": "gitleaks",
+      "category": "secret",
+      "ruleId": "curl-auth-user",
+      "path": "test/engines.test.ts",
+      "severity": "high",
+      "date": "2026-12-01",
+      "reason": "Fake curl credentials used as test input for the documentation-example filter in notASecret; not real secrets."
+    },
+    {
+      "id": "cd359f6cc9ebd0848cf128390d85141f",
+      "kind": "false-positive",
+      "engine": "gitleaks",
+      "category": "secret",
+      "ruleId": "curl-auth-header",
+      "path": "test/engines.test.ts",
+      "severity": "high",
+      "date": "2026-12-01",
+      "reason": "Fake curl credentials used as test input for the documentation-example filter in notASecret; not real secrets."
+    },
+    {
+      "id": "f9cf28a88ab2973d7648dd5b708ecd22",
+      "kind": "false-positive",
+      "engine": "gitleaks",
+      "category": "secret",
+      "ruleId": "curl-auth-user",
+      "path": "test/engines.test.ts",
+      "severity": "high",
+      "date": "2026-12-01",
+      "reason": "Fake curl credentials used as test input for the documentation-example filter in notASecret; not real secrets."
+    }
+  ]
+}

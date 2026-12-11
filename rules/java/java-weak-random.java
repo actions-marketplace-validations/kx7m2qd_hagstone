@@ -41,4 +41,17 @@ public class Tokens {
   }
 
   interface User { void setResetToken(String t); }
+
+  void secureGenerators(User user, SecureRandom shared) throws Exception {
+    // ok: java-weak-random
+    user.setPasswordToken(RandomStringUtils.random(20, 0, 0, true, true, null, new SecureRandom()));
+    // ok: java-weak-random
+    user.setDeleteToken(RandomStringUtils.random(20, 0, 0, true, true, null, shared));
+    // ok: java-weak-random
+    user.setRegisterToken(RandomStringUtils.secure().nextAlphanumeric(32));
+    // ruleid: java-weak-random
+    user.setResetToken(RandomStringUtils.randomAlphanumeric(32));
+    // ruleid: java-weak-random
+    user.setApiToken(RandomStringUtils.random(20, 0, 0, true, true, null, new Random()));
+  }
 }

@@ -30,3 +30,8 @@ function csv(names: string[]) {
   // ok: js-sql-quoted-in-list
   return names.join(', ');
 }
+
+function message(matchValues: string[]) {
+  // ok: js-sql-quoted-in-list
+  return `Match value must be one of: '${matchValues.join("', '")}'.`;
+}

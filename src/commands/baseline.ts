@@ -13,12 +13,14 @@ import {
   isDate,
   loadBaseline,
   matchEntries,
+  maybeUnchecked,
   saveBaseline,
   today,
   type BaselineEntry,
   type SuppressionKind,
 } from "../core/baseline.js";
 import type { Finding } from "../core/finding.js";
+import { isIgnored } from "../core/ignore.js";
 import { sanitizeForTerminal as safe } from "../core/sanitize.js";
 import type { ScanOptions, ScanResult } from "../scan.js";
 
@@ -35,9 +37,16 @@ export interface CommandResult {
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
+/**
+ * What a scan hides by default but still has: `prune` and `suppress` look at these too, so a decision about
+ * a dependency that became dev-only, or a file git now ignores, isn't mistaken for a fixed one. `create`
+ * doesn't, so it never writes findings from a developer's local files into the committed baseline.
+ */
+const HIDDEN_TOO: ScanOptions = { includeDevDeps: true, includeGitignored: true, includeHardening: true };
+
 /** Every finding in the tree, test code included, no baseline applied. */
-async function fullScan(root: string, deps: CommandDeps): Promise<{ result: ScanResult; failed: string[] }> {
-  const result = await deps.scan(root, { includeTests: true, noBaseline: true });
+async function fullScan(root: string, deps: CommandDeps, extra: ScanOptions = {}): Promise<{ result: ScanResult; failed: string[] }> {
+  const result = await deps.scan(root, { includeTests: true, noBaseline: true, ...extra });
   return { result, failed: result.engines.filter((e) => !e.ok).map((e) => `${e.engine}${e.error ? ` (${e.error})` : ""}`) };
 }
 
@@ -125,7 +134,7 @@ export async function suppress(
   const existing = await loadBaseline(path);
   if (existing.error) return { code: 2, message: `${BASELINE_FILE} can't be read (${existing.error}). Fix or delete it first.` };
 
-  const { result, failed } = await fullScan(root, deps);
+  const { result, failed } = await fullScan(root, deps, HIDDEN_TOO);
   const { finding, error } = locate(result.findings, target);
   if (!finding) return { code: 2, message: `${error}${failed.length ? `\n(${failed.join(", ")} failed, so its findings are missing.)` : ""}` };
 
@@ -156,7 +165,7 @@ export async function baselinePrune(target: string, deps: CommandDeps): Promise<
   if (existing.error) return { code: 2, message: `${BASELINE_FILE} can't be read (${existing.error}).` };
   if (!existing.file) return { code: 2, message: `no ${BASELINE_FILE} here. Create one with \`hagstone baseline create\`.` };
 
-  const { result, failed } = await fullScan(root, deps);
+  const { result, failed } = await fullScan(root, deps, HIDDEN_TOO);
   if (failed.length) return refusePartial(failed, "pruning");
 
   const { matches, unmatchedEntries } = matchEntries(result.findings, existing.file.entries);
@@ -171,9 +180,14 @@ export async function baselinePrune(target: string, deps: CommandDeps): Promise<
     if (ch) next.codeHash = ch;
     return next;
   });
+  const held = unmatchedEntries.filter((e) => maybeUnchecked(e, result.engines) || isIgnored(e.path, result.ignores));
+  const stale = unmatchedEntries.filter((e) => !held.includes(e));
+  entries.push(...held);
   await saveBaseline(path, { schema: BASELINE_SCHEMA, hagstoneVersion: deps.version, entries });
-  const lines = [`${BASELINE_FILE}: removed ${plural(unmatchedEntries.length, "stale entry", "stale entries")}, updated ${plural(updated, "moved entry", "moved entries")}, kept ${entries.length}.`];
-  for (const e of unmatchedEntries.slice(0, 20)) lines.push(`  removed ${e.kind.padEnd(14)} ${e.ruleId}  ${safe(e.path)}`);
-  if (unmatchedEntries.length > 20) lines.push(`  …and ${unmatchedEntries.length - 20} more`);
+  const lines = [`${BASELINE_FILE}: removed ${plural(stale.length, "stale entry", "stale entries")}, updated ${plural(updated, "moved entry", "moved entries")}, kept ${entries.length}.`];
+  if (held.length)
+    lines.push(`Of those kept, ${plural(held.length, "entry matches", "entries match")} nothing, but the file or package wasn't fully checked this time (or .hagstoneignore skips it), so it may not be fixed.`);
+  for (const e of stale.slice(0, 20)) lines.push(`  removed ${e.kind.padEnd(14)} ${e.ruleId}  ${safe(e.path)}`);
+  if (stale.length > 20) lines.push(`  …and ${stale.length - 20} more`);
   return { code: 0, message: lines.join("\n") };
 }

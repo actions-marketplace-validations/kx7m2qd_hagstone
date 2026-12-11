@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fingerprint, type Finding, type Severity } from "../core/finding.js";
@@ -280,9 +280,58 @@ export async function runSyftLicenses(
   opts: { offline: boolean; policy: LicensePolicy },
 ): Promise<EngineOutput> {
   const doc = JSON.parse((await runSyft(bin, root, ignores, { format: "syft", offline: opts.offline })) || "{}") as SyftDocument;
-  const { findings, unknown } = normalizeSyftLicenses(doc, opts.policy);
+  const { findings: all, unknown } = normalizeSyftLicenses(doc, opts.policy);
+  // The repository's own packages (root and workspace package.json, pyproject.toml) are not
+  // dependencies: their license is the project's own choice. Named in a warning, not reported.
+  const own = await ownPackageNames(root);
+  const isOwn = (f: Finding) => {
+    const d = f.dependency;
+    return !!d && (d.ecosystem === "npm" || d.ecosystem === "PyPI") && own.has(packageKey(d.ecosystem, d.name));
+  };
+  const findings = all.filter((f) => !isOwn(f));
+  const skipped = [...new Set(all.filter(isOwn).map((f) => f.dependency!.name))];
   const warnings = unknown
     ? [`syft: ${unknown} package${unknown === 1 ? " has" : "s have"} no license data, so their licenses weren't checked`]
     : [];
+  if (skipped.length)
+    warnings.push(`syft: license not judged for this repository's own package${skipped.length === 1 ? "" : "s"} (${skipped.slice(0, 5).join(", ")}): it is the project's own license, not a dependency's`);
   return { findings, warnings };
+}
+
+/** Name key for comparing packages: PyPI names are case- and separator-insensitive (PEP 503). Pure. */
+export function packageKey(ecosystem: string, name: string): string {
+  return ecosystem === "PyPI" ? `PyPI:${name.toLowerCase().replace(/[-_.]+/g, "-")}` : `${ecosystem}:${name}`;
+}
+
+/** `[project]` or `[tool.poetry]` name in a pyproject.toml. Pure. */
+export function pyprojectName(toml: string): string | undefined {
+  const section = /^\[(?:project|tool\.poetry)\]\s*$([\s\S]*?)(?=^\[|(?![\s\S]))/m.exec(toml)?.[1] ?? "";
+  return /^name\s*=\s*["']([^"']+)["']/m.exec(section)?.[1];
+}
+
+const OWN_SKIP = new Set(["node_modules", ".git", "dist", "build", "vendor", ".venv", "venv", "target", "coverage"]);
+
+/** Names of packages this repository defines: package.json and pyproject.toml files, a few levels deep. */
+async function ownPackageNames(root: string): Promise<Set<string>> {
+  const own = new Set<string>();
+  const walk = async (dir: string, depth: number): Promise<void> => {
+    const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
+    for (const e of entries) {
+      if (e.isFile() && e.name === "package.json") {
+        try {
+          const name = (JSON.parse(await readFile(join(dir, e.name), "utf8")) as { name?: unknown }).name;
+          if (typeof name === "string") own.add(packageKey("npm", name));
+        } catch {
+          // Unreadable or malformed package.json: not a package name.
+        }
+      } else if (e.isFile() && e.name === "pyproject.toml") {
+        const name = pyprojectName(await readFile(join(dir, e.name), "utf8").catch(() => ""));
+        if (name) own.add(packageKey("PyPI", name));
+      } else if (e.isDirectory() && depth < 4 && !OWN_SKIP.has(e.name) && !e.name.startsWith(".")) {
+        await walk(join(dir, e.name), depth + 1);
+      }
+    }
+  };
+  await walk(root, 0).catch(() => undefined);
+  return own;
 }

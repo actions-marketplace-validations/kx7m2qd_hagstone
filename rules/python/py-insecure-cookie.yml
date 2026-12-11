@@ -13,6 +13,18 @@ rules:
       owasp: ["A05:2021 - Security Misconfiguration"]
       confidence: high
       severity: medium
+    # Development and test settings run over plain HTTP on purpose; production settings are what ship.
+    paths:
+      exclude:
+        - "**/settings/dev*.py"
+        - "**/settings/local*.py"
+        - "**/settings/test*.py"
+        - "**/settings_dev*.py"
+        - "**/settings_local*.py"
+        - "**/settings_test*.py"
+        - "**/dev_settings.py"
+        - "**/local_settings.py"
+        - "**/test_settings.py"
     pattern-either:
       - pattern: $R.set_cookie(..., secure=False, ...)
       # Flask, Django and Starlette all default to insecure. Only flag the default for cookies that

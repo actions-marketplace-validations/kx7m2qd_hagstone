@@ -166,3 +166,92 @@ def names_list():
     q = request.args.get("q")
     # ok: py-xss
     return [str(n) for n in lookup(q)], 200
+
+
+from starlette.responses import RedirectResponse
+import urllib.parse
+
+
+@app.get("/login")
+def login_redirect():
+    target = request.args.get("next")
+    login_uri = f"/login/huggingface?{urllib.parse.urlencode({'_target_url': target})}"
+    response = RedirectResponse(login_uri)
+    # ok: py-xss
+    return response
+
+
+@app.get("/hello-raw")
+def hello_raw():
+    name = request.args.get("name")
+    page = f"<h1>Hello {name}</h1>"
+    # ruleid: py-xss
+    return page
+
+
+def export_csv(request):
+    csv_data = request.GET.get("rows")
+    # ok: py-xss
+    return HttpResponse(csv_data, content_type="application/csv")
+
+
+def export_html(request):
+    body = request.GET.get("rows")
+    # ruleid: py-xss
+    return HttpResponse(body, content_type="text/html; charset=utf-8")
+
+
+@app.route("/oauth2/")
+def oauth2_done():
+    tab_id = request.args.get("tab_id")
+    # ok: py-xss
+    return make_response(render_template("oauth2.html", tab_id=tab_id), 200)
+
+
+@app.post("/gateway/chat")
+async def gateway_chat():
+    body = request.args.get("body")
+    # ok: py-xss
+    return await call_provider(body)
+
+
+@app.route("/greet-async")
+async def greet_async():
+    name = request.args.get("name")
+    # ruleid: py-xss
+    return "<p>Hello " + name + "</p>"
+
+
+# Django Ninja / FastAPI: a route that declares its response schema returns JSON (Wagtail API v3).
+@router.get("/pages", response=list[PageSchema])
+def list_pages(request):
+    queryset = Page.objects.filter(title=request.GET.get("title"))
+    # ok: py-xss
+    return queryset
+
+
+@app.get("/page", response_class=HTMLResponse)
+def page(request):
+    name = request.query_params.get("name")
+    # ruleid: py-xss
+    return "<h1>" + name + "</h1>"
+
+
+from django.template import loader
+from django.http import HttpResponse
+
+
+def preview(request):
+    # ok: py-xss
+    return HttpResponse(loader.render_to_string("p.html", {"url": request.GET.get("u")}))
+
+
+def listing(request):
+    template = loader.get_template("list.html")
+    # ok: py-xss
+    return HttpResponse(template.render({"q": request.GET.get("q")}))
+
+
+def raw(request):
+    # ruleid: py-xss
+    return HttpResponse("<h1>" + request.GET.get("q") + "</h1>")

@@ -38,8 +38,9 @@ scanning** (annotated on changed lines in the PR), and a findings table in the r
 | `fail-on` | `high` | Fail if any finding is at least this severe (`critical`…`info`, or `none`) |
 | `trust-reachability` | `false` | Let `fail-on` use the lowered severity of dependencies nothing uses, or only tests and dev tooling use |
 | `reachable-only` | `false` | Leave unreachable dependency findings out entirely |
-| `include-tests` | `false` | Also report code and dependency findings in test and example code (secrets and malicious packages are always reported) |
-| `offline` | `false` | Skip npm/PyPI registry lookups (package names only are ever sent) |
+| `include-dev-deps` | `false` | Also report vulnerable dependencies only tests, build tools or dev dependencies use (hidden by default; they don't fail the check while hidden) |
+| `include-tests` | `false` | Also report code and dependency findings in test and example code (malicious packages and provider-format secrets are always reported) |
+| `offline` | `false` | Send no package names anywhere: download OSV's databases for the project's ecosystems at the start of the job, match offline, and skip npm/PyPI lookups |
 | `engines` | all | Comma-separated subset: `opengrep,osv-scanner,gitleaks,pkgrisk,trivy,syft` |
 | `upload-sarif` | `true` | Upload to code scanning. Private repos need GitHub Advanced Security. |
 | `sarif-file` | `hagstone.sarif` | Where the report is written (also an output, for later steps) |
@@ -47,7 +48,10 @@ scanning** (annotated on changed lines in the PR), and a findings table in the r
 Outputs: `exit-code` (0 clean, 1 findings at/above `fail-on`, 2 scan error) and `sarif-file`.
 
 ## Notes
-- Linux x64 runners only for now (the pinned engine binaries are linux-x64 and darwin-arm64).
+- The Action is tested on Linux x64 runners. The engines themselves are pinned for Linux (x64, ARM64),
+  macOS (Apple silicon, Intel) and Windows x64, and CI scans on each, so the `hagstone` CLI runs in
+  other CI systems and on Windows build agents; the Action's own bash steps are not yet tested on
+  Windows or macOS runners.
 - Engine binaries are cached between runs and re-checked against their pinned SHA-256 every run.
 - Paths in `.hagstoneignore` at the scan root are skipped. On pull requests the **base branch's**
   `.hagstoneignore` is used, so a PR can't exclude the code it adds; a PR that edits it gets a warning,

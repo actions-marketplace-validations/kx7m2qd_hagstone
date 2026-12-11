@@ -7,7 +7,8 @@
     "lodash": "^4.17.21",
     "crossenv": "^7.0.0",
     "express-jwt-session-guard": "^2.1.0",
-    "fastify-auth-ratelimit": "^1.0.3"
+    "fastify-auth-ratelimit": "^1.0.3",
+    "loadsh": "0.0.5"
   },
   "devDependencies": {
     "esbuild": "^0.24.0"

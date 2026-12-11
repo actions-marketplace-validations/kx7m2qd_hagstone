@@ -86,3 +86,7 @@ rules:
           - metavariable-regex:
               metavariable: $W
               regex: ^(print|println|write|format|printf|append)$
+          # The browser shows these as text or data, never as a page. XML types stay: they can run script.
+          - pattern-not-inside: |
+              $RESP.setContentType("=~/^(text\/plain|application\/json)( *;.*)?$/");
+              ...

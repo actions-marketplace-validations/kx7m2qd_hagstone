@@ -16,6 +16,25 @@ rules:
       confidence: high
     mode: taint
     pattern-sources:
+      # aiohttp and Starlette/FastAPI handlers that take the raw request object.
+      - patterns:
+          - pattern-inside: |
+              def $AVIEW($AREQ, ...):
+                ...
+          - metavariable-regex:
+              metavariable: $AREQ
+              regex: ^(request|req)$
+          - pattern-either:
+              - pattern: await $AREQ.post()
+              - pattern: await $AREQ.json()
+              - pattern: await $AREQ.text()
+              - pattern: await $AREQ.read()
+              - pattern: await $AREQ.form()
+              - pattern: await $AREQ.body()
+              - pattern: $AREQ.query
+              - pattern: $AREQ.query_params
+              - pattern: $AREQ.match_info
+              - pattern: $AREQ.path_params
       # Routing-only attributes are decided by the URL map, not free attacker text.
       - patterns:
           - pattern: flask.request.$ATTR
@@ -36,7 +55,17 @@ rules:
     pattern-sanitizers:
       - pattern: flask.url_for(...)
       - pattern: django.urls.reverse(...)
+      # A query string appended to a URL the app built stays on this site.
+      - pattern: django.urls.reverse(...) + $X
+      - pattern: django.urls.reverse(...) + "$Q" + $X
+      - patterns:
+          - pattern: '"$P".format(django.urls.reverse(...), ...)'
+          - metavariable-regex:
+              metavariable: $P
+              regex: ^\{\}[?#]
       - pattern: int(...)
+      # A model instance from the ORM: redirect() uses its get_absolute_url().
+      - pattern: $M.objects.$F(...)
       # A fixed path or host prefix keeps the target on this site ("/docs/" + page). A bare "/" does
       # not: "/" + "/evil.example" is a protocol-relative URL.
       - patterns:
@@ -46,7 +75,8 @@ rules:
               - pattern: '"$P" % $X'
           - metavariable-regex:
               metavariable: $P
-              regex: ^(/[^/\\]|https?://[^/]+/)
+              # A local path, a fixed host, or a query string / fragment appended to a URL the app built.
+              regex: ^(/[^/\\]|https?://[^/]+/|[?#&])
     pattern-sinks:
       - patterns:
           - pattern-either:

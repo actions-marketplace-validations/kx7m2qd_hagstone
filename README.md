@@ -1,15 +1,20 @@
 # Hagstone
 
+<p align="center">
+  <a href="https://hagstone.vercel.app"><img src="docs/media/hagstone-teaser.gif" width="480" alt="Hagstone in 15 seconds: your scanner found 640 issues, 5 are real; 0 bytes of your code leave the machine; npx hagstone scan ."></a>
+</p>
+
 Local-first application security scanner. One command runs SAST, dependency vulnerability, secret,
 supply-chain, infrastructure-as-code and license checks, and reports everything as a single list of findings.
 
-Your source code never leaves your machine or CI runner. The supply-chain and license checks send package
-names and versions to npm and PyPI and nothing else, and `--offline` turns those lookups off too.
+Your source code never leaves your machine or CI runner. To look up vulnerabilities and package risk,
+Hagstone sends package names and versions to osv.dev, npm and PyPI, and nothing else. `--offline` sends
+nothing: vulnerabilities are matched against databases you download once with `hagstone offline-db`.
 
 - **Code:** taint-aware [Opengrep](https://github.com/opengrep/opengrep) rules for JavaScript/TypeScript,
   Python and Java (servlets, Spring MVC, JAX-RS; JDBC, JdbcTemplate, JPA, Hibernate). Every rule ships
-  with tests and maps to a CWE and an OWASP category. Java follows untrusted data through helper
-  methods and across files (a controller passing input to a repository in another class).
+  with tests and maps to a CWE and an OWASP category. All three languages follow untrusted data across
+  files: a route handler or controller passing input to a data-access function in another module.
 - **Dependencies:** known vulnerabilities via [OSV-Scanner](https://github.com/google/osv-scanner),
   with a reachability check that lowers the severity of vulnerable packages nothing imports.
 - **Secrets:** [Gitleaks](https://github.com/gitleaks/gitleaks). Secret values are redacted from every
@@ -46,12 +51,13 @@ hagstone scan .
 ```
 
 The first run downloads the pinned engines into `~/.cache/hagstone`. Prebuilt engines exist for
-Linux x64 and macOS arm64.
+Linux (x64, ARM64), macOS (Apple silicon, Intel) and Windows x64.
 
 ## Usage
 
 ```sh
 hagstone scan [path]                 # text report; exits 1 on findings at or above --fail-on (default: high)
+hagstone scan [path] --brief         # count the less certain medium and low code findings instead of listing them
 hagstone scan --format sarif --output hagstone.sarif
 hagstone scan --image ghcr.io/org/app:1.2   # container image (registry, docker:, oci-archive:)
 hagstone sbom --output sbom.cdx.json # CycloneDX SBOM (--format spdx for SPDX); --image for an image
@@ -83,8 +89,9 @@ can't be suppressed. There are no inline "ignore" comments: decisions live in on
 `--no-baseline` shows everything.
 
 Skip paths with a `.hagstoneignore` file at the scan root: one entry per line, either a path prefix
-(`test/fixtures/`) or a bare name that matches at any depth (`fixtures`). `node_modules/`, `dist/`,
-`vendor/` and similar directories are always skipped.
+(`test/fixtures/`) or a bare name that matches at any depth (`fixtures`). Dependencies, build output
+and caches (`node_modules/`, `dist/`, `.next/`, `.cache/`, ...) are always skipped, and so are
+gitignored files git doesn't track (`.env.local`); `--include-gitignored` scans those too.
 
 ## GitHub Action
 

@@ -1,6 +1,6 @@
 {
   "name": "hagstone",
-  "version": "0.6.0",
+  "version": "0.8.0",
   "description": "Local-first application security scanner: SAST, SCA and secrets with one finding model.",
   "keywords": [
     "security",
@@ -52,6 +52,7 @@
     "bench:owasp": "tsx bench/owasp.ts",
     "bench:owasp:java": "tsx bench/owasp.ts java",
     "bench:cves": "tsx bench/cves.ts",
+    "coverage:cwe": "tsx bench/cwe-coverage.ts",
     "data:popular": "tsx scripts/fetch-popular.ts",
     "verify:engines": "tsx scripts/verify-signatures.ts",
     "prepack": "npm run build"

@@ -1,0 +1,44 @@
+rules:
+  - id: java-jackson-polymorphic-typing
+    languages: [java]
+    severity: WARNING
+    message: >-
+      Jackson is set up to create whatever class the JSON names (default typing without a strict
+      validator, or `@JsonTypeInfo(use = Id.CLASS)`). With untrusted JSON this is a known path to
+      remote code execution through gadget classes on the classpath. Use `Id.NAME` with
+      `@JsonSubTypes` listing your own classes, or `activateDefaultTyping` with a
+      `BasicPolymorphicTypeValidator` that allows only your packages.
+    metadata:
+      title: Unsafe Jackson polymorphic typing
+      cwe: ["CWE-502: Deserialization of Untrusted Data"]
+      owasp: ["A08:2021 - Software and Data Integrity Failures"]
+      confidence: medium
+      severity: high
+    pattern-either:
+      - pattern: (ObjectMapper $M).enableDefaultTyping(...)
+      - pattern: (ObjectMapper $M).enableDefaultTypingAsProperty(...)
+      - pattern: (ObjectMapper $M).activateDefaultTyping(LaissezFaireSubTypeValidator.instance, ...)
+      - pattern: (ObjectMapper $M).activateDefaultTypingAsProperty(LaissezFaireSubTypeValidator.instance, ...)
+      - pattern: (JsonMapper.Builder $B).activateDefaultTyping(LaissezFaireSubTypeValidator.instance, ...)
+      # On a field, getter/setter or parameter: the JSON can name any subtype of its declared
+      # type, and for Object/Serializable that is any gadget class. On a class (including Spring
+      # Security's Jackson mixins) Jackson only accepts subtypes of that class.
+      - patterns:
+          - pattern-either:
+              - pattern: |
+                  @JsonTypeInfo(..., use = $ID, ...)
+                  $T $F;
+              - pattern: |
+                  @JsonTypeInfo(..., use = $ID, ...)
+                  $T $F = $V;
+              - pattern: |
+                  @JsonTypeInfo(..., use = $ID, ...)
+                  $R $M(...) { ... }
+              - pattern: |
+                  @JsonTypeInfo(..., use = $ID, ...)
+                  $R $M(...);
+              - pattern: $R $M(..., @JsonTypeInfo(..., use = $ID, ...) $T $P, ...) { ... }
+              - pattern: $C(..., @JsonTypeInfo(..., use = $ID, ...) $T $P, ...) { ... }
+          - metavariable-regex:
+              metavariable: $ID
+              regex: ^(JsonTypeInfo\.)?Id\.(MINIMAL_)?CLASS$

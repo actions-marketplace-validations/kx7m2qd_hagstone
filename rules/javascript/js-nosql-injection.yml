@@ -13,6 +13,9 @@ rules:
       cwe: ["CWE-943: Improper Neutralization of Special Elements in Data Query Logic"]
       owasp: ["A03:2021 - Injection"]
       confidence: medium
+      # find/updateMany/deleteMany are common method names (Directus's ItemsService, query
+      # builders), so report only in projects that use a MongoDB-style database (package-gate.ts).
+      requires-package: [mongodb, mongoose, mongojs, monk, mongoist, "@nestjs/mongoose", "@typegoose/typegoose", "@mikro-orm/mongodb", marsdb, nedb, "@seald-io/nedb", tingodb, mongorito, camo]
     mode: taint
     pattern-sources:
       # Only query/body/cookies can carry objects like {"$ne": null}; route params are strings.
@@ -22,10 +25,21 @@ rules:
               - pattern-inside: function ($REQ, $RES, ...) {...}
               - pattern-inside: function $F($REQ, $RES, ...) {...}
               - pattern-inside: ($REQ, $RES, ...) => {...}
+          # Named like a request: `(modal, data) => modal.body` is a dialog, not a handler.
+          - metavariable-regex:
+              metavariable: $REQ
+              regex: (?i)^_*(req|request|r|httpreq|httprequest|incomingrequest|event)$
           - pattern-either:
               - pattern: $REQ.query
               - pattern: $REQ.body
               - pattern: $REQ.cookies
+          # A function that merely has two parameters isn't a handler: `entityManager.query(sql)` is a call, and
+          # Express request fields are never called.
+          - pattern-not-inside: $REQ.query(...)
+          - pattern-not-inside: $REQ.body(...)
+          - pattern-not-inside: $REQ.params(...)
+          - pattern-not-inside: $REQ.headers(...)
+          - pattern-not-inside: $REQ.cookies(...)
       # Any string is enough to inject into `$where` JavaScript.
       - label: STR
         patterns:
@@ -33,11 +47,22 @@ rules:
               - pattern-inside: function ($REQ, $RES, ...) {...}
               - pattern-inside: function $F($REQ, $RES, ...) {...}
               - pattern-inside: ($REQ, $RES, ...) => {...}
+          # Named like a request: `(modal, data) => modal.body` is a dialog, not a handler.
+          - metavariable-regex:
+              metavariable: $REQ
+              regex: (?i)^_*(req|request|r|httpreq|httprequest|incomingrequest|event)$
           - pattern-either:
               - pattern: $REQ.params
               - pattern: $REQ.query
               - pattern: $REQ.body
               - pattern: $REQ.cookies
+          # A function that merely has two parameters isn't a handler: `entityManager.query(sql)` is a call, and
+          # Express request fields are never called.
+          - pattern-not-inside: $REQ.query(...)
+          - pattern-not-inside: $REQ.body(...)
+          - pattern-not-inside: $REQ.params(...)
+          - pattern-not-inside: $REQ.headers(...)
+          - pattern-not-inside: $REQ.cookies(...)
     pattern-sanitizers:
       - pattern-either:
           - pattern: Number(...)
@@ -89,6 +114,8 @@ rules:
           - metavariable-pattern:
               metavariable: $V
               patterns:
+                # `{ $eq: x }` compares x as a value, even when x is an object: the standard fix.
+                - pattern-not: '{ $eq: $E }'
                 - pattern-not: String(...)
                 - pattern-not: $X.toString()
                 - pattern-not: '`...`'

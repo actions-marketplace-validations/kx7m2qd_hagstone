@@ -38,3 +38,18 @@ app.get('/contains', (req, res) => {
   // ok: js-redos
   res.json(products.filter((p) => p.name.includes(req.query.q)));
 });
+
+app.post("/profile", (req, res) => {
+  const bankRouting = req.body.bankRouting;
+  const routingPattern = /([0-9]+)+\#/;
+  // ruleid: js-redos
+  if (!routingPattern.test(bankRouting)) return res.sendStatus(400);
+  // ruleid: js-redos
+  const m = req.body.name.match(/^(\w+)*$/);
+  const linear = /([0-9]+)\#/;
+  // ok: js-redos
+  linear.test(bankRouting);
+  // ok: js-redos
+  /^[0-9]+$/.test(req.body.zip);
+  res.json({ m });
+});

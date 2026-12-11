@@ -202,6 +202,15 @@ describe("scan tool", () => {
     expect(body.warnings[0]).toMatch(/dependency manifest changed/);
   });
 
+  it.each(["pom.xml", "build.gradle.kts", "go.mod", "Cargo.lock", "app/Gemfile.lock"])("a changed %s runs the dependency engines too", async (name) => {
+    const dir = await repo();
+    await mkdir(join(dir, "app"), { recursive: true });
+    await writeFile(join(dir, name), "x");
+    const { calls } = await scanVia(dir, { offline: true });
+    expect(calls.at(-1)!.opts.engines).toContain("osv-scanner");
+    expect(calls.map((c) => c.opts.offline)).toEqual(calls.map(() => true));
+  });
+
   it("nothing changed: no engine runs", async () => {
     const dir = await repo();
     const { body, calls } = await scanVia(dir, {});
@@ -313,8 +322,9 @@ describe("hagstone mcp over stdio", () => {
       { jsonrpc: "2.0", id: 2, method: "tools/list" },
     ];
     const cli = join(import.meta.dirname, "..", "src", "cli.ts");
-    const tsx = join(import.meta.dirname, "..", "node_modules", ".bin", "tsx");
-    const child = execFile(tsx, [cli, "mcp", "."], { cwd: await tempDir() });
+    // tsx's own entry run by this Node: `.bin/tsx` is a shell script, which Windows can't start directly.
+    const tsx = join(import.meta.dirname, "..", "node_modules", "tsx", "dist", "cli.mjs");
+    const child = execFile(process.execPath, [tsx, cli, "mcp", "."], { cwd: await tempDir() });
     let out = "";
     child.stdout!.on("data", (c) => (out += String(c)));
     child.stdin!.end(msgs.map((m) => JSON.stringify(m)).join("\n") + "\n");

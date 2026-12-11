@@ -84,3 +84,37 @@ public class Users {
     return jdbc.queryForList("SELECT * FROM users WHERE name = ?", name);
   }
 }
+
+class JpaEntityCalls {
+  javax.persistence.EntityManager em;
+
+  void delete(String id) {
+    Object entity = em.find(Object.class, id);
+    // ok: java-sql-injection
+    em.remove(entity);
+  }
+
+  Object count(javax.persistence.criteria.CriteriaBuilder cb, javax.persistence.criteria.CriteriaQuery<Long> q, String name) {
+    q.where(cb.equal(q.from(Object.class).get("name"), name));
+    // ok: java-sql-injection
+    return em.createQuery(q).getSingleResult();
+  }
+
+  Object native(javax.servlet.http.HttpServletRequest req) {
+    String id = req.getParameter("id");
+    // ruleid: java-sql-injection
+    return em.createNativeQuery("SELECT * FROM t WHERE id = " + id).getResultList();
+  }
+
+  Object byKind(javax.servlet.http.HttpServletRequest req) {
+    CalendarType kind = CalendarType.valueOf(req.getParameter("kind"));
+    // ok: java-sql-injection
+    return em.createNativeQuery("SELECT * FROM t WHERE kind = '" + kind + "'").getResultList();
+  }
+
+  Object byText(javax.servlet.http.HttpServletRequest req) {
+    String kind = String.valueOf(req.getParameter("kind"));
+    // ruleid: java-sql-injection
+    return em.createNativeQuery("SELECT * FROM t WHERE kind = '" + kind + "'").getResultList();
+  }
+}

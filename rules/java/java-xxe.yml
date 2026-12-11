@@ -1,0 +1,69 @@
+rules:
+  - id: java-xxe
+    languages: [java]
+    severity: WARNING
+    message: >-
+      An XML parser is created with Java's defaults, which resolve DTDs and external entities (XXE).
+      A document that declares `<!ENTITY x SYSTEM "file:///etc/passwd">` makes the parser read local
+      files into the result, fetch internal URLs (SSRF), or expand entities until memory runs out.
+      Turn DTDs off on the factory before using it: `factory.setFeature(
+      "http://apache.org/xml/features/disallow-doctype-decl", true)` for DOM/SAX, or
+      `factory.setProperty(XMLInputFactory.SUPPORT_DTD, false)` for StAX. Hardening applied only on
+      some paths (inside an `if`) leaves the default path open.
+    metadata:
+      title: XML parser allows external entities (XXE)
+      cwe: ["CWE-611: Improper Restriction of XML External Entity Reference"]
+      owasp: ["A05:2021 - Security Misconfiguration"]
+      confidence: medium
+      severity: medium
+    pattern-either:
+      # StAX
+      - patterns:
+          - pattern-inside: |
+              $F = XMLInputFactory.newInstance();
+              ...
+          - pattern-either:
+              - pattern: $F.createXMLStreamReader(...)
+              - pattern: $F.createXMLEventReader(...)
+          - pattern-not-inside: |
+              $F.setProperty(XMLInputFactory.SUPPORT_DTD, false);
+              ...
+          - pattern-not-inside: |
+              $F.setProperty("javax.xml.stream.supportDTD", false);
+              ...
+          - pattern-not-inside: |
+              $F.setProperty(XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, false);
+              ...
+          - pattern-not-inside: |
+              $F.setProperty(XMLConstants.ACCESS_EXTERNAL_DTD, "");
+              ...
+      # DOM and SAX
+      - patterns:
+          - pattern-either:
+              - patterns:
+                  - pattern-inside: |
+                      $F = DocumentBuilderFactory.newInstance();
+                      ...
+                  - pattern: $F.newDocumentBuilder()
+              - patterns:
+                  - pattern-inside: |
+                      $F = SAXParserFactory.newInstance();
+                      ...
+                  - pattern: $F.newSAXParser()
+          - pattern-not-inside: |
+              $F.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+              ...
+          - pattern-not-inside: |
+              $F.setFeature("http://xml.org/sax/features/external-general-entities", false);
+              ...
+          - pattern-not-inside: |
+              $F.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "");
+              ...
+          # Turning secure processing on through the API also sets ACCESS_EXTERNAL_DTD and
+          # ACCESS_EXTERNAL_SCHEMA to "" (JAXP, JDK 7u40+), so no external entity is fetched.
+          - pattern-not-inside: |
+              $F.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+              ...
+          - pattern-not-inside: |
+              $F.setFeature("http://javax.xml.XMLConstants/feature/secure-processing", true);
+              ...

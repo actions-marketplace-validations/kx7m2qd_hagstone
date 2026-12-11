@@ -1,0 +1,86 @@
+rules:
+  - id: py-sql-joined-fragments
+    languages: [python]
+    severity: INFO
+    message: >-
+      This SQL statement is assembled by joining a list of fragments (for example
+      `" AND ".join(where)`). The values are passed separately as parameters, which is right, but
+      Hagstone could not verify that every fragment is a constant. Check that each fragment added to
+      the list is a fixed string, and that any column or table name in one comes from an allowlist in
+      the code, never from a request or other input.
+    metadata:
+      title: SQL assembled from fragments Hagstone could not verify
+      cwe: ["CWE-89: Improper Neutralization of Special Elements used in an SQL Command"]
+      owasp: ["A03:2021 - Injection"]
+      confidence: low
+    mode: taint
+    options:
+      symbolic_propagation: true
+    # The same sources as py-sql-formatted-query. A fragment formatted from a variable makes the
+    # statement that rule's (medium); this one only takes what is left and has its values bound.
+    pattern-sources:
+      # JOINED: an f-string whose interpolations are all joins of a list (bind placeholders included).
+      - label: JOINED
+        patterns:
+          - pattern: f"...{$X}..."
+          - pattern: $SRC
+          # The whole f-string, not a piece of it: Opengrep binds $SRC to the parts inside one too.
+          - metavariable-regex:
+              metavariable: $SRC
+              regex: ^[fF][rR]?["']
+          - metavariable-regex:
+              metavariable: $SRC
+              regex: (?is).*\b(select\s|insert\s+into|update\s.+\sset\s|delete\s+from|where\s|order\s+by|(create|alter|drop)\s+table)
+          - metavariable-regex:
+              metavariable: $SRC
+              regex: '^(?s)(?=.*\.join\(\s*[A-Za-z_][\w.]*\s*\))(?:\s|\\|\+|\(|\)|[fF][rR]?(?:"(?:[^"{}\\\n]|\{\{|\}\}|\{\s*(?:''[^''\n]*''|"[^"\n]*")\.join\(\s*(?:[A-Za-z_][\w.]*|[''"]\?[''"]\s*\*\s*len\(\s*[A-Za-z_][\w.]*\s*\)|\[[''"]\?[''"]\]\s*\*\s*len\(\s*[A-Za-z_][\w.]*\s*\))\s*\)\s*\})*"|''(?:[^''{}\\\n]|\{\{|\}\}|\{\s*(?:''[^''\n]*''|"[^"\n]*")\.join\(\s*(?:[A-Za-z_][\w.]*|[''"]\?[''"]\s*\*\s*len\(\s*[A-Za-z_][\w.]*\s*\)|\[[''"]\?[''"]\]\s*\*\s*len\(\s*[A-Za-z_][\w.]*\s*\))\s*\)\s*\})*'')|[rRbBuU]{0,2}(?:"(?:[^"\\\n]|\\.)*"|''(?:[^''\\\n]|\\.)*'')|\.join\(\s*[A-Za-z_][\w.]*\s*\)|\bif\s+(?:not\s+)?[A-Za-z_][\w.]*\s+else\b)+$'
+      - label: JOINED
+        patterns:
+          - pattern-either:
+              - pattern: '"..." % $ARGS'
+              - pattern: '"...".format(...)'
+              - pattern: '"..." + $X'
+              - pattern: '$X + "..."'
+          - pattern: $SRC
+          - metavariable-regex:
+              metavariable: $SRC
+              regex: (?is).*\b(select\s|insert\s+into|update\s.+\sset\s|delete\s+from|where\s|order\s+by|(create|alter|drop)\s+table)
+          - metavariable-regex:
+              metavariable: $SRC
+              regex: '^(?s)(?=.*\.join\(\s*[A-Za-z_][\w.]*\s*\))(?:\s|\\|\+|\(|\)|[fF][rR]?(?:"(?:[^"{}\\\n]|\{\{|\}\}|\{\s*(?:''[^''\n]*''|"[^"\n]*")\.join\(\s*(?:[A-Za-z_][\w.]*|[''"]\?[''"]\s*\*\s*len\(\s*[A-Za-z_][\w.]*\s*\)|\[[''"]\?[''"]\]\s*\*\s*len\(\s*[A-Za-z_][\w.]*\s*\))\s*\)\s*\})*"|''(?:[^''{}\\\n]|\{\{|\}\}|\{\s*(?:''[^''\n]*''|"[^"\n]*")\.join\(\s*(?:[A-Za-z_][\w.]*|[''"]\?[''"]\s*\*\s*len\(\s*[A-Za-z_][\w.]*\s*\)|\[[''"]\?[''"]\]\s*\*\s*len\(\s*[A-Za-z_][\w.]*\s*\))\s*\)\s*\})*'')|[rRbBuU]{0,2}(?:"(?:[^"\\\n]|\\.)*"|''(?:[^''\\\n]|\\.)*'')|\.join\(\s*[A-Za-z_][\w.]*\s*\)|\bif\s+(?:not\s+)?[A-Za-z_][\w.]*\s+else\b)+$'
+      # FORMATTED: a fragment formatted from a variable and added to a list that is joined into SQL
+      # later (`where.append(f"{sort}=?")`). A loop over a literal tuple of column names is not a variable.
+      - label: FORMATTED
+        patterns:
+          - pattern-either:
+              - pattern-inside: $L.append($FRAG)
+              - pattern-inside: $L.insert($I, $FRAG)
+          - pattern-either:
+              - pattern: f"...{$V}..."
+              - pattern: $V + "..."
+              - pattern: '"..." + $V'
+              - pattern: '"..." % $V'
+              - pattern: '"...".format($V, ...)'
+          - pattern-not-inside: |
+              for $V, $W in (("...", $A), ...):
+                ...
+          - pattern-not-inside: |
+              for $V in ("...", ...):
+                ...
+    pattern-propagators:
+      - pattern: $L.append($X)
+        from: $X
+        to: $L
+      - pattern: $L.insert($I, $X)
+        from: $X
+        to: $L
+      - pattern: $L.extend($X)
+        from: $X
+        to: $L
+    pattern-sinks:
+      - requires: JOINED and not FORMATTED
+        patterns:
+          - pattern-either:
+              - pattern: $CUR.execute($SQL, $P, ...)
+              - pattern: $CUR.executemany($SQL, $P, ...)
+          - focus-metavariable: $SQL

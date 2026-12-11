@@ -1,0 +1,27 @@
+rules:
+  - id: js-directory-listing
+    languages: [javascript, typescript]
+    severity: WARNING
+    message: >-
+      A folder is served with a browsable directory listing (`serve-index`). Anyone can list every file
+      in it, including backups, logs, uploads and config files nobody linked to, and download them.
+      Serve only the files you mean to publish (`express.static` lists nothing), and put anything
+      internal (logs, exports) behind authentication.
+    metadata:
+      title: Directory listing exposed
+      cwe: ["CWE-548: Exposure of Information Through Directory Listing"]
+      owasp: ["A01:2021 - Broken Access Control"]
+      confidence: high
+      severity: medium
+    patterns:
+      - pattern-either:
+          - pattern-inside: |
+              import $SI from "serve-index";
+              ...
+          - pattern-inside: |
+              $SI = require("serve-index");
+              ...
+          - pattern-inside: |
+              import $SI = require("serve-index");
+              ...
+      - pattern: $SI(...)

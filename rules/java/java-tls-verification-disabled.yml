@@ -1,0 +1,33 @@
+rules:
+  - id: java-tls-verification-disabled
+    languages: [java]
+    severity: WARNING
+    message: >-
+      TLS certificate or hostname verification is turned off: this code accepts any certificate.
+      Anyone who can intercept the connection can pose as the server and read or change what is sent,
+      including passwords and tokens. Use the default trust manager and hostname verifier. For a
+      private or self-signed certificate, load it into a `KeyStore` and build a
+      `TrustManagerFactory` from that.
+    metadata:
+      title: TLS certificate verification disabled
+      cwe: ["CWE-295: Improper Certificate Validation"]
+      owasp: ["A02:2021 - Cryptographic Failures"]
+      confidence: high
+    pattern-either:
+      # A trust manager whose server check does nothing.
+      # Focused on a parameter so the report shows the method's line, not its annotation.
+      - patterns:
+          - pattern: |
+              public void checkServerTrusted(X509Certificate[] $CHAIN, String $AUTH) {}
+          - focus-metavariable: $CHAIN
+      # A hostname verifier that says yes to every host.
+      - patterns:
+          - pattern: |
+              public boolean verify(String $HOST, SSLSession $SESSION) { return true; }
+          - focus-metavariable: $HOST
+      - pattern: $C.setHostnameVerifier(($H, $S) -> true)
+      - pattern: $C.hostnameVerifier(($H, $S) -> true)
+      - pattern: NoopHostnameVerifier.INSTANCE
+      - pattern: new NoopHostnameVerifier()
+      - pattern: TrustAllStrategy.INSTANCE
+      - pattern: InsecureTrustManagerFactory.INSTANCE

@@ -7,6 +7,7 @@
  * "unreachable" verdicts. Every parser is lenient: an edge it can't resolve is dropped, which can
  * only leave a package orphaned (→ "unknown"), never wrongly connected.
  */
+import { pathScope } from "../core/scope.js";
 import { normalizePypi } from "../engines/pkgrisk/manifests.js";
 
 export interface DepNode {
@@ -27,6 +28,8 @@ export interface DepGraph {
 export interface DeclaredDeps {
   prod: Map<string, string>;
   dev: Map<string, string>;
+  /** Names that workspaces declare with different ranges: which version an import loads depends on the file. */
+  ambiguous?: Set<string>;
 }
 
 const newGraph = (): DepGraph => ({ nodes: new Map(), parents: new Map(), roots: new Set(), devRoots: new Set() });
@@ -227,6 +230,129 @@ export function yarnLockGraph(text: string, declared: DeclaredDeps | undefined):
     for (const [name, range] of declared.prod) for (const k of find(name, range)) g.roots.add(k);
     for (const [name, range] of declared.dev) for (const k of find(name, range)) g.devRoots.add(k);
   }
+  return g;
+}
+
+// ---- npm: pnpm-lock.yaml (lockfile v5, v6 and v9) ---------------------------
+
+/** `'@a/b@1.2.3(react@18.2.0)'`, `/@a/b@1.2.3`, `/@a/b/1.2.3_react@18` → canonical `@a/b@1.2.3(...)`. */
+function pnpmKey(raw: string, v5: boolean): string {
+  let k = raw.trim().replace(/^(['"])(.*)\1$/, "$2").replace(/^\//, "");
+  if (v5) {
+    const cut = k.lastIndexOf("/");
+    if (cut > 0) k = `${k.slice(0, cut)}@${k.slice(cut + 1)}`;
+  }
+  return k;
+}
+
+/** Name and base version (no peer suffix) of a canonical key. A name has no `@` past its scope. */
+function pnpmNode(key: string): DepNode {
+  const at = key.indexOf("@", 1);
+  if (at <= 0) return { name: key };
+  return { name: key.slice(0, at), version: key.slice(at + 1).replace(/[(_].*$/, "") };
+}
+
+/** A dependency's version value → the canonical key it points at, or undefined for `link:` and the like. */
+function pnpmRef(name: string, value: string, v5: boolean): string | undefined {
+  const v = value.trim().replace(/^(['"])(.*)\1$/, "$2");
+  if (!v || /^(?:link|file|workspace|portal):/.test(v)) return undefined;
+  if (/^\d/.test(v)) return v5 ? `${name}@${v}` : `${name}@${v}`;
+  // An alias or a non-registry source: the value names the package itself (`string-width@4.2.3`, `/string-width@4.2.3`).
+  return pnpmKey(v, v5 && !v.includes("@", 1));
+}
+
+/**
+ * pnpm-lock.yaml: `importers` (or, for a single project in older lockfiles, root-level
+ * `dependencies`) list each workspace's direct dependencies; `snapshots` (v9) or `packages` (v5/v6)
+ * list each installed package's own. Read line by line for the layout pnpm writes: no YAML library.
+ * Example and test workspaces' dependencies count as dev, like the other workspace lockfiles.
+ */
+export function pnpmLockGraph(text: string): DepGraph | undefined {
+  const version = /^lockfileVersion:\s*['"]?(\d+)/m.exec(text)?.[1];
+  if (!version) return undefined;
+  const v5 = Number(version) < 6;
+  const hasSnapshots = /^snapshots:\s*$/m.test(text);
+  const g = newGraph();
+  const deps = new Map<string, string[]>();
+  const roots: { key: string; dev: boolean }[] = [];
+
+  let section = "";
+  let importer: string | undefined;
+  let importerDev = false;
+  let group = "";
+  let current: string | undefined;
+  let depName: string | undefined;
+  const rootGroup = (grp: string) => (grp === "devDependencies" ? "dev" : grp === "dependencies" || grp === "optionalDependencies" ? "prod" : undefined);
+  const addRoot = (name: string, value: string, dev: boolean) => {
+    const k = pnpmRef(name, value, v5);
+    if (k) roots.push({ key: k, dev });
+  };
+  const nameOf = (t: string) => t.slice(0, t.lastIndexOf(":")).trim().replace(/^(['"])(.*)\1$/, "$2");
+
+  for (const raw of text.split("\n")) {
+    const line = raw.replace(/\r$/, "");
+    if (!line.trim() || line.trimStart().startsWith("#")) continue;
+    const indent = line.length - line.trimStart().length;
+    const t = line.trim();
+    if (indent === 0) {
+      section = t.replace(/:.*$/, "");
+      importer = section === "dependencies" || section === "devDependencies" || section === "optionalDependencies" ? "." : undefined;
+      importerDev = false;
+      group = section;
+      current = undefined;
+      continue;
+    }
+    if (section === "importers") {
+      if (indent === 2) {
+        importer = nameOf(t);
+        importerDev = pathScope(`${importer}/package.json`) !== "prod";
+        group = "";
+      } else if (indent === 4) {
+        group = t.replace(/:.*$/, "");
+        depName = undefined;
+      } else if (importer !== undefined && rootGroup(group)) {
+        const dev = importerDev || rootGroup(group) === "dev";
+        const kv = /^(.+?):\s*(.*)$/.exec(t);
+        if (indent === 6 && kv) {
+          depName = nameOf(`${kv[1]}:`);
+          // v5: `name: 1.2.3`; v6/v9: `name:` followed by `specifier:` and `version:`.
+          if (kv[2]) addRoot(depName, kv[2], dev);
+        } else if (indent === 8 && depName && kv?.[1] === "version" && kv[2]) addRoot(depName, kv[2], dev);
+      }
+      continue;
+    }
+    if (importer === "." && (section === "dependencies" || section === "devDependencies" || section === "optionalDependencies")) {
+      // Single-project v5/v6 lockfile: `dependencies:` at the top, `name: version` or `name:` + `version:`.
+      const kv = /^(.+?):\s*(.*)$/.exec(t);
+      if (indent === 2 && kv) {
+        depName = nameOf(`${kv[1]}:`);
+        if (kv[2] && !/^\{/.test(kv[2])) addRoot(depName, kv[2], section === "devDependencies");
+      } else if (indent === 4 && depName && kv?.[1] === "version" && kv[2]) addRoot(depName, kv[2], section === "devDependencies");
+      continue;
+    }
+    const graphSection = hasSnapshots ? "snapshots" : "packages";
+    if (section !== graphSection) continue;
+    if (indent === 2) {
+      current = pnpmKey(t.replace(/:\s*(\{\})?$/, ""), v5);
+      const node = pnpmNode(current);
+      g.nodes.set(current, node);
+      group = "";
+    } else if (indent === 4) {
+      group = t.replace(/:.*$/, "");
+    } else if (indent === 6 && current && (group === "dependencies" || group === "optionalDependencies")) {
+      const kv = /^(.+?):\s*(.+)$/.exec(t);
+      if (!kv) continue;
+      const k = pnpmRef(nameOf(`${kv[1]}:`), kv[2] as string, v5);
+      if (k) {
+        let list = deps.get(current);
+        if (!list) deps.set(current, (list = []));
+        list.push(k);
+      }
+    }
+  }
+  if (!g.nodes.size) return undefined;
+  for (const [from, children] of deps) for (const child of children) if (g.nodes.has(child)) edge(g, from, child);
+  for (const r of roots) if (g.nodes.has(r.key)) (r.dev ? g.devRoots : g.roots).add(r.key);
   return g;
 }
 

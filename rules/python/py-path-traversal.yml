@@ -15,6 +15,25 @@ rules:
       confidence: high
     mode: taint
     pattern-sources:
+      # aiohttp and Starlette/FastAPI handlers that take the raw request object.
+      - patterns:
+          - pattern-inside: |
+              def $AVIEW($AREQ, ...):
+                ...
+          - metavariable-regex:
+              metavariable: $AREQ
+              regex: ^(request|req)$
+          - pattern-either:
+              - pattern: await $AREQ.post()
+              - pattern: await $AREQ.json()
+              - pattern: await $AREQ.text()
+              - pattern: await $AREQ.read()
+              - pattern: await $AREQ.form()
+              - pattern: await $AREQ.body()
+              - pattern: $AREQ.query
+              - pattern: $AREQ.query_params
+              - pattern: $AREQ.match_info
+              - pattern: $AREQ.path_params
       - pattern: flask.request.$ATTR
       - pattern: flask.request.$METHOD(...)
       # The request handed whole to a wrapper (`RequestWrapper(request).get_form_parameter(...)`).
@@ -32,6 +51,14 @@ rules:
       - pattern: os.path.basename(...)
       - pattern: werkzeug.utils.secure_filename(...)
       - pattern: int(...)
+      # A Django query with the value in it is a queryset, not a path (`qs.exists()` asks the database).
+      - pattern: $MODEL.objects.$QUERY(...)
+      # ...and so is a query on a queryset held in a variable (`suggestions.filter(email=e).exists()`).
+      - patterns:
+          - pattern: $QS.$QUERY(...)
+          - metavariable-regex:
+              metavariable: $QUERY
+              regex: ^(filter|exclude|get_or_create|update_or_create|annotate|aggregate|values_list|order_by|distinct|select_related|prefetch_related|only|defer|using|count)$
       - pattern: float(...)
     pattern-sinks:
       - patterns:

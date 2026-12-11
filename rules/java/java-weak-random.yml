@@ -44,9 +44,18 @@ rules:
       - pattern: Math.random()
       - pattern: java.util.concurrent.ThreadLocalRandom.current().$M(...)
       - pattern: ThreadLocalRandom.current().$M(...)
-      - pattern: org.apache.commons.lang.RandomStringUtils.$M(...)
-      - pattern: org.apache.commons.lang3.RandomStringUtils.$M(...)
-      - pattern: RandomStringUtils.$M(...)
+      # Commons Lang draws from the generator passed in, and `secure()` is a SecureRandom: neither is weak.
+      - patterns:
+          - pattern-either:
+              - pattern: org.apache.commons.lang.RandomStringUtils.$M(...)
+              - pattern: org.apache.commons.lang3.RandomStringUtils.$M(...)
+              - pattern: RandomStringUtils.$M(...)
+          - pattern-not: RandomStringUtils.random(..., new SecureRandom(...))
+          - pattern-not: RandomStringUtils.random(..., new java.security.SecureRandom(...))
+          - pattern-not: RandomStringUtils.random(..., (SecureRandom $R))
+          - pattern-not: RandomStringUtils.random(..., SecureRandom.getInstanceStrong())
+          - pattern-not: RandomStringUtils.secure()
+          - pattern-not: RandomStringUtils.secureStrong()
     pattern-sinks:
       - pattern: new javax.servlet.http.Cookie(...)
       - pattern: new jakarta.servlet.http.Cookie(...)

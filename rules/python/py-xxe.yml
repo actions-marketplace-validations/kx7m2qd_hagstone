@@ -16,6 +16,25 @@ rules:
       confidence: high
     mode: taint
     pattern-sources:
+      # aiohttp and Starlette/FastAPI handlers that take the raw request object.
+      - patterns:
+          - pattern-inside: |
+              def $AVIEW($AREQ, ...):
+                ...
+          - metavariable-regex:
+              metavariable: $AREQ
+              regex: ^(request|req)$
+          - pattern-either:
+              - pattern: await $AREQ.post()
+              - pattern: await $AREQ.json()
+              - pattern: await $AREQ.text()
+              - pattern: await $AREQ.read()
+              - pattern: await $AREQ.form()
+              - pattern: await $AREQ.body()
+              - pattern: $AREQ.query
+              - pattern: $AREQ.query_params
+              - pattern: $AREQ.match_info
+              - pattern: $AREQ.path_params
       # Routing-only attributes are decided by the URL map, not free attacker text.
       - patterns:
           - pattern: flask.request.$ATTR
@@ -51,6 +70,10 @@ rules:
               - pattern: xml.dom.minidom.parse($X, $P, ...)
               - pattern: xml.dom.pulldom.parseString($X, $P, ...)
               - pattern: xml.dom.pulldom.parse($X, $P, ...)
+              - pattern: xml.dom.minidom.parseString($X, ..., parser=$P, ...)
+              - pattern: xml.dom.minidom.parse($X, ..., parser=$P, ...)
+              - pattern: xml.dom.pulldom.parseString($X, ..., parser=$P, ...)
+              - pattern: xml.dom.pulldom.parse($X, ..., parser=$P, ...)
               - pattern: $P.parse($X, ...)
               - pattern: $P.feed($X, ...)
           - focus-metavariable: $X

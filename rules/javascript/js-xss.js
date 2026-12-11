@@ -93,3 +93,64 @@ app.get('/user/:name', (req, res) => {
   // ruleid: js-xss
   res.send(req.params.name);
 });
+
+app.get('/schema/:scope', (req, res) => {
+  const result = generateSchema(req.params.scope);
+  res.attachment('schema.graphql');
+  // ok: js-xss
+  res.send(result);
+});
+
+app.get('/export', (req, res) => {
+  res.type('text/plain');
+  // ok: js-xss
+  res.send(req.query.text);
+});
+
+app.get('/export-html', (req, res) => {
+  res.type('html');
+  // ruleid: js-xss
+  res.send(req.query.text);
+});
+
+// Ghost members API: Node's writeHead sets a non-HTML type first.
+app.post('/members/checkout', (req, res) => {
+  res.writeHead(404, {
+    'Content-Type': 'text/plain;charset=UTF-8',
+  });
+  // ok: js-xss
+  return res.end(`Could not find subscription ${req.body.subscription_id}`);
+});
+
+app.post('/members/checkout-html', (req, res) => {
+  res.writeHead(404, { 'Content-Type': 'text/html' });
+  // ruleid: js-xss
+  return res.end(`Could not find subscription ${req.body.subscription_id}`);
+});
+
+app.get('/gift/:id/preview.png', (req, res) => {
+  const png = renderGiftCard(req.params.id);
+  res.set('Content-Type', 'image/png');
+  // ok: js-xss
+  res.send(png);
+});
+
+// A dialog object's body is the page's own DOM, not request data (Wagtail page-chooser-modal.js).
+const pageChooser = function (modal, jsonData) {
+  const initialPageResultsHtml = $('.page-results', modal.body).html();
+  // ok: js-xss
+  $('.page-results', modal.body).html(initialPageResultsHtml);
+};
+
+app.get('/badge', (req, res) => {
+  const svg = makeBadge({ label: req.query.label, message: 'up' });
+  res.type('image/svg+xml');
+  // ok: js-xss
+  res.send(svg);
+});
+
+app.get('/svg', (req, res) => {
+  res.type('image/svg+xml');
+  // ruleid: js-xss
+  res.send(`<svg><text>${req.query.label}</text></svg>`);
+});

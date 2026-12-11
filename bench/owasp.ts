@@ -168,6 +168,7 @@ async function main(): Promise<number> {
     config: RULES_DIR,
     taintIntrafile: INTRAFILE,
     javaCrossFile: LANG === "java" && !process.argv.includes("--no-xfile"),
+    crossFile: LANG !== "java" && !process.argv.includes("--no-xfile"),
   });
   const categories = scoreCategories(cases, findings, await coveredCwes(RULES_DIR), SUITE.ext);
 

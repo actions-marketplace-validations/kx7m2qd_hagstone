@@ -58,3 +58,25 @@ public class Commands {
     new ProcessBuilder("head", "-n", String.valueOf(n), "/var/log/app.log").start();
   }
 }
+
+class MediaController {
+    String ffmpegPath = "/usr/bin/ffmpeg";
+
+    void transcode(javax.servlet.http.HttpServletRequest request) throws Exception {
+        String name = request.getParameter("name");
+        // The input is the value of a flag; the program is fixed and no shell parses it.
+        // ok: java-command-injection
+        new ProcessBuilder(ffmpegPath, "-i", name, "out.mp4").start();
+        // ok: java-command-injection
+        new ProcessBuilder("edge-tts", "--voice", "zh-CN-YunyangNeural", "--text", name, "--write-media", "o.wav").start();
+        // ruleid: java-command-injection
+        new ProcessBuilder("sh", "-c", "ffmpeg -i " + name).start();
+        // ruleid: java-command-injection
+        new ProcessBuilder("/bin/bash", "-c", name).start();
+        // ruleid: java-command-injection
+        new ProcessBuilder(name, "--version").start();
+        ProcessBuilder pb = new ProcessBuilder();
+        // ruleid: java-command-injection
+        pb.command("cmd.exe", "/c", "dir " + name);
+    }
+}

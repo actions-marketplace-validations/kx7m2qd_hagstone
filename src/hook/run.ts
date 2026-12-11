@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import { defaultBaselinePath } from "../core/baseline.js";
-import { severityAtLeast, type Finding, type Severity } from "../core/finding.js";
+import { gateSeverity, severityAtLeast, type Finding, type Severity } from "../core/finding.js";
 import { toText } from "../report/text.js";
 import { scan } from "../scan.js";
 import {
@@ -33,10 +33,10 @@ export function filterToAdded(findings: Finding[], added: AddedLines): Finding[]
   });
 }
 
-/** Whether the kept findings should block the commit. Pure. */
+/** Whether the kept findings should block the commit: the same severity `scan --fail-on` compares. Pure. */
 export function shouldBlock(findings: Finding[], failOn: Severity | "none"): boolean {
   return findings.some(
-    (f) => f.category === "secret" || (failOn !== "none" && severityAtLeast(f.severity, failOn)),
+    (f) => f.category === "secret" || (failOn !== "none" && severityAtLeast(gateSeverity(f), failOn)),
   );
 }
 
@@ -88,7 +88,9 @@ export async function hookRun(opts: {
     if (failed) {
       return {
         code: 2,
-        output: `hagstone: ${failed.engine} unavailable. Run \`hagstone engines install\`, or bypass once with \`git commit --no-verify\`.\n`,
+        output:
+          `hagstone: ${failed.engine} failed${failed.error ? ` (${failed.error.replace(/\s+/g, " ").slice(0, 300)})` : ""}. ` +
+          `Run \`hagstone engines install\`, or bypass once with \`git commit --no-verify\`.\n`,
       };
     }
 

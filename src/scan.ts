@@ -1,9 +1,12 @@
 import { readFile } from "node:fs/promises";
 import { join, relative, resolve, sep } from "node:path";
-import { applyBaseline, BASELINE_FILE, defaultBaselinePath, loadBaseline, today, type BaselineSummary } from "./core/baseline.js";
+import { applyBaseline, BASELINE_FILE, defaultBaselinePath, loadBaseline, maybeUnchecked, today, type BaselineSummary } from "./core/baseline.js";
 import { dedupe, sortFindings, type EngineName, type Finding } from "./core/finding.js";
-import { DEFAULT_IGNORES, isIgnored, loadIgnorePatterns } from "./core/ignore.js";
+import { DEFAULT_IGNORES, gitIgnoredPatterns, isIgnored, loadIgnorePatterns } from "./core/ignore.js";
+import { applyContext } from "./core/context.js";
+import { applyCertificateChecks, applyCsrfContext, applyFixedMessages, applyGuards, applyPurpose } from "./core/guards.js";
 import { pathScope } from "./core/scope.js";
+import { unruledSources } from "./core/unruled.js";
 import { runGitleaks } from "./engines/gitleaks.js";
 import { runImageScan } from "./engines/grype.js";
 import { overrideVar, resolveEngine } from "./engines/install.js";
@@ -32,6 +35,13 @@ export interface ScanOptions {
   /** Report code and dependency findings in test and example paths too (default: hidden and counted). */
   includeTests?: boolean;
   /**
+   * Also report vulnerable dependencies that reachability marks dev-only (only tests, build tools or
+   * dev dependencies use them). Hidden and counted by default; they don't gate while hidden.
+   */
+  includeDevDeps?: boolean;
+  /** Also report findings in files git ignores and doesn't track (default: skipped and counted). */
+  includeGitignored?: boolean;
+  /**
    * License policy to apply instead of `<root>/.hagstone/licenses.json` (missing or empty file →
    * defaults only). CI passes the base branch's copy so a PR can't allow the license it adds.
    */
@@ -55,6 +65,10 @@ export interface EngineStatus {
   findings: number;
   ms: number;
   error?: string;
+  /** Files this engine only partly checked (see EngineOutput.partial). */
+  partial?: string[];
+  /** What this engine saw but could not check (see EngineOutput.unchecked). */
+  unchecked?: string[];
 }
 
 export interface ScanResult {
@@ -69,35 +83,62 @@ export interface ScanResult {
   engines: EngineStatus[];
   /** Findings left out because they are in test or example code (see `includeTests`). */
   hiddenInTests?: number;
+  /** Vulnerable dependencies left out because only development, build or test tooling uses them (see `includeDevDeps`). */
+  hiddenDevDeps?: number;
+  /** Findings left out because git ignores their file and doesn't track it (see `includeGitignored`). */
+  hiddenGitignored?: number;
   /** Findings a baseline entry hides, each with `suppression` set. Not in `findings`, not gated. */
   suppressed?: Finding[];
   /** Present when a baseline file was applied. */
   baseline?: BaselineSummary;
 }
 
+/** Secret rules whose hits in tests are almost always fixtures: entropy guesses and test TLS keys. */
+const FIXTURE_PRONE_SECRETS = new Set(["generic-api-key", "private-key", "jwt"]);
+
 /**
  * Test and example code isn't deployed, so its code findings and its lockfiles' vulnerable packages
- * are noise by default. Secrets and malicious packages stay: a leaked key or an installed attack
- * package does harm wherever the file lives.
+ * are noise by default. Malicious packages and provider-format secrets (AWS, GitHub, Stripe, ...)
+ * stay: a leaked key or an installed attack package does harm wherever the file lives. Generic
+ * high-entropy strings and private keys in test fixtures are hidden like other test findings.
  */
 export function hiddenByScope(f: Finding): boolean {
   if (!f.scope) return false;
   if (f.category === "code" || f.category === "iac" || f.category === "license") return true;
-  return f.category === "dependency" && f.engine === "osv-scanner" && f.ruleId !== "pkg-known-malicious";
+  if (f.category === "secret") return FIXTURE_PRONE_SECRETS.has(f.ruleId);
+  return f.category === "dependency" && f.engine === "osv-scanner" && f.ruleId !== "pkg-known-malicious" && f.ruleId !== "pkg-malicious-name-collision";
+}
+
+/**
+ * Dev-only vulnerable dependencies that aren't installed with the app (only dev dependencies or build
+ * tools pull them in), apart from the rest, unless they are asked for. A production dependency that
+ * only tooling uses still ships, so it stays listed (lowered): naming a package in a config file
+ * must not be a way to hide it.
+ */
+const notShipped = (f: Finding) => f.reachability?.status === "dev-only" && !f.reachability.installedInProduction;
+export function splitDevOnly(findings: Finding[], include: boolean): { shown: Finding[]; hidden: Finding[] } {
+  if (include) return { shown: findings, hidden: [] };
+  const hidden = findings.filter(notShipped);
+  return hidden.length ? { shown: findings.filter((f) => !notShipped(f)), hidden } : { shown: findings, hidden };
 }
 
 export async function scan(target: string, opts: ScanOptions = {}): Promise<ScanResult> {
   const root = resolve(target);
   const ignores = await loadIgnorePatterns(root, opts.ignoreFile);
+  // Untracked, gitignored files (.env.local, build output) are never committed. They are dropped from
+  // the results and from reachability's file walk; engines still get only `ignores`, whose meaning
+  // they understand.
+  const gitIgnored = opts.includeGitignored ? [] : await gitIgnoredPatterns(root);
   const engines = opts.engines ?? ALL_ENGINES;
-  const autoInstall = opts.autoInstall ?? true;
+  // Offline means nothing goes over the network, engine downloads included.
+  const autoInstall = !opts.offline && (opts.autoInstall ?? true);
 
   const policyPath = opts.licensePolicy ? resolve(opts.licensePolicy) : join(root, LICENSE_POLICY_FILE);
   const license = engines.includes("syft") ? await loadLicensePolicy(policyPath) : undefined;
 
   const runners: Partial<Record<BinaryEngine, (bin: string) => Promise<EngineOutput>>> = {
     opengrep: (bin) => runOpengrep(bin, root, ignores),
-    "osv-scanner": (bin) => runOsv(bin, root),
+    "osv-scanner": (bin) => runOsv(bin, root, { offline: opts.offline ?? false }),
     gitleaks: (bin) => runGitleaks(bin, root),
     syft: (bin) => runSyftLicenses(bin, root, ignores, { offline: opts.offline ?? false, policy: license!.policy }),
     trivy: (bin) => runTrivy(bin, root, ignores, { includeHardening: opts.includeHardening ?? false }),
@@ -135,35 +176,56 @@ export async function scan(target: string, opts: ScanOptions = {}): Promise<Scan
   }
   if (license?.error) warnings.push(`license policy ${relative(root, policyPath) || policyPath} not applied (${license.error}); using the defaults`);
   const statuses: EngineStatus[] = [];
+  let hiddenGitignored = 0;
   for (const o of outcomes) {
     if ("error" in o) {
       statuses.push({ engine: o.engine, ok: false, findings: 0, ms: o.ms, error: o.error });
       warnings.push(`${o.engine} failed: ${o.error}`);
       continue;
     }
-    const kept = o.out.findings.filter((f) => !isIgnored(f.location.path, ignores));
+    const notIgnored = o.out.findings.filter((f) => !isIgnored(f.location.path, ignores));
+    const kept = gitIgnored.length ? notIgnored.filter((f) => !isIgnored(f.location.path, gitIgnored)) : notIgnored;
+    hiddenGitignored += notIgnored.length - kept.length;
     findings.push(...kept);
     warnings.push(...o.out.warnings);
-    statuses.push({ engine: o.engine, ok: true, findings: kept.length, ms: o.ms });
+    statuses.push({ engine: o.engine, ok: true, findings: kept.length, ms: o.ms, ...(o.out.partial?.length ? { partial: o.out.partial } : {}),
+      ...(o.out.unchecked?.length ? { unchecked: o.out.unchecked } : {}),
+    });
   }
+
+  // Code in a language without rules was never looked at: say so, as for anything else not checked.
+  const code = statuses.find((s) => s.engine === "opengrep" && s.ok);
+  const unruled = code && (await unruledSources(root, [...ignores, ...gitIgnored], opts.includeTests ?? false));
+  if (code && unruled) code.unchecked = [...(code.unchecked ?? []), unruled];
 
   let kept = dedupe(findings);
   for (const f of kept) {
     const where = pathScope(f.location.path);
     if (where !== "prod") f.scope = where;
   }
+  applyContext(kept);
+  await applyGuards(kept, root);
+  await applyPurpose(kept, root);
+  await applyCertificateChecks(kept, root);
+  await applyCsrfContext(kept, root);
+  await applyFixedMessages(kept, root);
   const visible = opts.includeTests ? kept : kept.filter((f) => !hiddenByScope(f));
   const hiddenScope = opts.includeTests ? [] : kept.filter((f) => hiddenByScope(f));
   const hiddenInTests = hiddenScope.length;
   kept = visible;
   if (opts.reachability ?? true) {
     try {
-      await applyReachability(root, kept, ignores);
+      await applyReachability(root, kept, [...ignores, ...gitIgnored]);
     } catch (e) {
       // Reachability only refines findings; a failure must never drop or block them.
       warnings.push(`reachability analysis failed: ${e instanceof Error ? e.message : String(e)}`);
     }
   }
+  // Dev-only vulnerable packages never run where the app is deployed. Like test code, they are
+  // counted, not listed, and they don't gate; --include-dev-deps brings them back.
+  const split = splitDevOnly(kept, opts.includeDevDeps ?? false);
+  kept = split.shown;
+  const devOnly = split.hidden;
 
   let suppressed: Finding[] | undefined;
   let baseline: BaselineSummary | undefined;
@@ -174,13 +236,13 @@ export async function scan(target: string, opts: ScanOptions = {}): Promise<Scan
     const { file, error } = await loadBaseline(path);
     if (error) warnings.push(`baseline ${shown} not applied (${error}), so every finding is shown`);
     else if (file) {
-      const a = applyBaseline(kept, hiddenScope, file, today());
+      const a = applyBaseline(kept, [...hiddenScope, ...devOnly], file, today());
       kept = a.active;
       suppressed = sortFindings(a.suppressed);
       // Staleness needs every engine to have looked at the whole tree.
       const full = !opts.partial && ALL_ENGINES.every((e) => engines.includes(e)) && statuses.every((s) => s.ok);
       const stale = full
-        ? a.unmatchedEntries.map((e) => ({ id: e.id, kind: e.kind, ruleId: e.ruleId, path: e.path }))
+        ? a.unmatchedEntries.filter((e) => !maybeUnchecked(e, statuses) && !isIgnored(e.path, ignores)).map((e) => ({ id: e.id, kind: e.kind, ruleId: e.ruleId, path: e.path }))
         : undefined;
       baseline = {
         file: shown,
@@ -204,6 +266,8 @@ export async function scan(target: string, opts: ScanOptions = {}): Promise<Scan
     warnings,
     engines: statuses,
     hiddenInTests,
+    ...(devOnly.length ? { hiddenDevDeps: devOnly.length } : {}),
+    ...(hiddenGitignored ? { hiddenGitignored } : {}),
     ...(suppressed ? { suppressed } : {}),
     ...(baseline ? { baseline } : {}),
   };
@@ -247,7 +311,7 @@ export function anchorToDockerfile(findings: Finding[], path: string, text: stri
  * database. One finding per source package version, like dependency findings for a directory.
  */
 export async function scanImage(image: string, opts: ImageScanOptions = {}): Promise<ScanResult> {
-  const autoInstall = opts.autoInstall ?? true;
+  const autoInstall = !opts.offline && (opts.autoInstall ?? true);
   const started = Date.now();
   const warnings: string[] = [];
   for (const engine of ["syft", "grype"] as const) {

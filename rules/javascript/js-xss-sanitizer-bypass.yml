@@ -1,0 +1,26 @@
+rules:
+  - id: js-xss-sanitizer-bypass
+    languages: [typescript, javascript]
+    severity: WARNING
+    message: >-
+      Angular's sanitizer is switched off for a value that isn't a fixed string
+      (`bypassSecurityTrustHtml` and friends). Angular then renders it as trusted HTML, script, style
+      or URL, so any user-supplied part of it runs as code in the victim's browser (XSS). Bind the
+      value normally and let Angular sanitize it (`[innerHTML]="value"` sanitizes); if you really need
+      trusted markup, sanitize it first with `DomSanitizer.sanitize(SecurityContext.HTML, value)` or
+      DOMPurify, and bypass only that result.
+    metadata:
+      title: Angular sanitizer bypassed for dynamic content
+      cwe: ["CWE-79: Improper Neutralization of Input During Web Page Generation ('Cross-site Scripting')"]
+      owasp: ["A03:2021 - Injection"]
+      confidence: medium
+      severity: medium
+    patterns:
+      - pattern: $SANITIZER.$BYPASS($VALUE)
+      - metavariable-regex:
+          metavariable: $BYPASS
+          regex: ^bypassSecurityTrust(Html|Script|Style|Url|ResourceUrl)$
+      - pattern-not: $SANITIZER.$BYPASS("...")
+      # Already sanitized: the documented safe way to use a bypass.
+      - pattern-not: $SANITIZER.$BYPASS($S.sanitize(...))
+      - pattern-not: $SANITIZER.$BYPASS(DOMPurify.sanitize(...))

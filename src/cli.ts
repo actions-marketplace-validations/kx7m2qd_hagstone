@@ -2,12 +2,13 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { resolve as resolvePath } from "node:path";
 import { parseArgs } from "node:util";
-import { isWorkspaceFile, itemsFromSarif, report } from "./action/github.js";
+import { isWorkspaceFile, itemsFromSarif, notCheckedFromSarif, report } from "./action/github.js";
 import { baselineCreate, baselinePrune, suppress, type CommandResult } from "./commands/baseline.js";
 import { gateSeverity, SEVERITY_ORDER, severityAtLeast, type EngineName, type Severity } from "./core/finding.js";
 import { enginePath, installEngine, isInstalled, resolveEngine } from "./engines/install.js";
 import { BINARY_ENGINES, ENGINES } from "./engines/manifest.js";
 import { rulePasses } from "./engines/opengrep.js";
+import { downloadOfflineDbs } from "./engines/osv.js";
 import { runSyft, type SbomFormat } from "./engines/syft.js";
 import { loadIgnorePatterns } from "./core/ignore.js";
 import { run } from "./engines/run.js";
@@ -27,20 +28,37 @@ Usage:
       --format text|json|sarif     Output format (default: text)
       --output <file>              Write the report to a file instead of stdout
       --fail-on <severity|none>    Exit 1 if a finding is at least this severe (default: high)
+      --brief                      Shorter text report: medium and lower code findings from less
+                                   certain rules are counted by type instead of listed. Critical
+                                   and high are always listed. JSON, SARIF and the exit code
+                                   always cover everything.
       --engines <list>             Comma-separated subset of: ${ALL_ENGINES.join(", ")}
       --no-install                 Do not auto-install missing engines
-      --offline                    Turn off the pkgrisk network checks (registry lookups). Typosquat,
-                                   install-script and known-malicious checks still run.
+      --offline                    Send nothing over the network. Dependency vulnerabilities are
+                                   matched against the local database from \`${TOOL_NAME} offline-db\`
+                                   (the scan fails if it's missing); the npm/PyPI registry checks
+                                   are skipped (typosquat and install-script checks still run).
       --no-reachability            Skip the reachability check. By default, vulnerable dependencies
-                                   that nothing in the project uses, or that only tests and dev
-                                   tooling use, are shown one severity level lower, but still fail
-                                   --fail-on at their original severity.
+                                   that only tests, build tools or dev dependencies use are hidden
+                                   and counted (--include-dev-deps), and ones nothing in the project
+                                   uses are shown one severity level lower, but still fail --fail-on
+                                   at their original severity.
       --trust-reachability         Let --fail-on use the lowered severity of unreachable and dev-only
                                    findings
       --reachable-only             Hide unreachable findings entirely (implies --trust-reachability)
-      --include-tests              Also report code and dependency findings in test and example code
-                                   (test/, __tests__/, e2e/, examples/, *.spec.ts, test_*.py, ...).
-                                   Hidden by default; secrets and malicious packages are always shown.
+      --include-tests              Also report code and dependency findings in test, example and
+                                   dev-script code (test/, __tests__/, e2e/, examples/, scripts/,
+                                   tools/, *.spec.ts, test_*.py, ...). Hidden by default. Malicious
+                                   packages and provider-format secrets (AWS, GitHub, Stripe...) are
+                                   always shown; generic high-entropy strings and private keys in
+                                   test fixtures are hidden with the rest.
+      --include-dev-deps           Also report vulnerable dependencies that only tests, build tools or
+                                   dev dependencies use (reachability "dev-only"). Hidden and counted
+                                   by default, and they don't fail --fail-on while hidden: they never
+                                   run where the app is deployed.
+      --include-gitignored         Also report findings in files git ignores and doesn't track
+                                   (.env.local, .next/, local caches). Skipped by default: they are
+                                   never committed. Tracked files are always scanned.
       --include-hardening          Also report IaC hardening checks (Trivy LOW and best-practice checks
                                    that expose nothing on their own). Hidden and counted by default.
       --ignore-file <file>         Read ignore patterns from this file instead of <path>/.hagstoneignore
@@ -61,10 +79,14 @@ Usage:
                                    ({"allow": [...], "deny": [...]}; CI: pass the base branch's copy).
                                    Default: AGPL/SSPL (high), GPL (medium), non-commercial (high).
 
-  pkgrisk (dependency supply-chain checks) sends package names and versions, nothing else, to
-  registry.npmjs.org and pypi.org (osv-scanner already sends the same to osv.dev), and syft looks up
-  Python package licenses on pypi.org. Source code, file paths and manifest contents never leave
-  your machine. Use --offline to send nothing.
+  Network: osv-scanner sends package names and versions to api.osv.dev; pkgrisk sends the same to
+  registry.npmjs.org and pypi.org; syft looks up Python package licenses on pypi.org; Maven parent
+  POMs and BOMs are fetched by name and version from repo1.maven.org (cached). Source code,
+  file paths and manifest contents never leave your machine. --offline sends nothing.
+
+  ${TOOL_NAME} offline-db [path]   Download the dependency vulnerability databases the project at [path]
+                                    uses (one archive per ecosystem, nothing about the project is sent),
+                                    for --offline scans. Run it again to update them.
 
   ${TOOL_NAME} sbom [path] [--image <ref>] [--format cyclonedx|spdx] [--output <file>] [--offline]
                                     Write an SBOM of the project's shipped dependencies, or of an
@@ -132,6 +154,7 @@ async function cmdScan(args: string[]): Promise<number> {
       output: { type: "string" },
       "fail-on": { type: "string", default: "high" },
       engines: { type: "string" },
+      brief: { type: "boolean", default: false },
       "no-install": { type: "boolean", default: false },
       offline: { type: "boolean", default: false },
       "reachable-only": { type: "boolean", default: false },
@@ -139,6 +162,8 @@ async function cmdScan(args: string[]): Promise<number> {
       "trust-reachability": { type: "boolean", default: false },
       "ignore-file": { type: "string" },
       "include-tests": { type: "boolean", default: false },
+      "include-dev-deps": { type: "boolean", default: false },
+      "include-gitignored": { type: "boolean", default: false },
       "include-hardening": { type: "boolean", default: false },
       baseline: { type: "string" },
       "no-baseline": { type: "boolean", default: false },
@@ -169,6 +194,8 @@ async function cmdScan(args: string[]): Promise<number> {
         reachableOnly: values["reachable-only"],
         ignoreFile: values["ignore-file"],
         includeTests: values["include-tests"],
+        includeDevDeps: values["include-dev-deps"],
+        includeGitignored: values["include-gitignored"],
         includeHardening: values["include-hardening"],
         baseline: values.baseline,
         noBaseline: values["no-baseline"],
@@ -180,7 +207,12 @@ async function cmdScan(args: string[]): Promise<number> {
       ? JSON.stringify(result, null, 2)
       : format === "sarif"
         ? JSON.stringify(toSarif(result), null, 2)
-        : toText(result, { color: !values.output && process.stdout.isTTY === true });
+        : toText(result, {
+            color: !values.output && process.stdout.isTTY === true,
+            brief: values.brief,
+            failOn: failOn as Severity | "none",
+            trustReachability: values["trust-reachability"],
+          });
 
   if (values.output) {
     await writeFile(values.output, report + "\n");
@@ -217,13 +249,27 @@ async function cmdSbom(args: string[]): Promise<number> {
   if (positionals.length > 1 || (values.image && positionals.length))
     fail(`usage: ${TOOL_NAME} sbom [path] [--image <ref>] [--format cyclonedx|spdx] [--output <file>] [--offline]`);
   const root = resolvePath(positionals[0] ?? ".");
-  const bin = await resolveEngine("syft", { autoInstall: !values["no-install"] });
+  const bin = await resolveEngine("syft", { autoInstall: !values.offline && !values["no-install"] });
   const ignores = values.image ? [] : await loadIgnorePatterns(root);
   const sbom = await runSyft(bin, root, ignores, { format, offline: values.offline, image: values.image });
   if (values.output) {
     await writeFile(values.output, sbom);
     process.stderr.write(`${TOOL_NAME}: wrote a ${format === "cyclonedx" ? "CycloneDX" : "SPDX"} SBOM to ${values.output}\n`);
   } else await writeStdout(sbom);
+  return 0;
+}
+
+async function cmdOfflineDb(args: string[]): Promise<number> {
+  const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { "no-install": { type: "boolean", default: false } } });
+  if (positionals.length > 1) fail(`usage: ${TOOL_NAME} offline-db [path]`);
+  const root = resolvePath(positionals[0] ?? ".");
+  const bin = await resolveEngine("osv-scanner", { autoInstall: !values["no-install"] });
+  const { ecosystems, dir } = await downloadOfflineDbs(bin, root);
+  process.stdout.write(
+    ecosystems.length
+      ? `${TOOL_NAME}: vulnerability databases ready for ${ecosystems.join(", ")} in ${dir}. \`${TOOL_NAME} scan --offline\` uses them.\n`
+      : `${TOOL_NAME}: no packages found in ${root}, so there was nothing to download.\n`,
+  );
   return 0;
 }
 
@@ -368,12 +414,14 @@ async function cmdActionReport(args: string[]): Promise<number> {
     process.stdout.write("::notice::Hagstone: no GitHub token or repository; skipping check run and PR comments.\n");
     return 0;
   }
+  const sarif: unknown = JSON.parse(await readFile(values.sarif, "utf8"));
   const event = env.GITHUB_EVENT_PATH ? JSON.parse(await readFile(env.GITHUB_EVENT_PATH, "utf8").catch(() => "{}")) : {};
   await report({
     ctx: { api: env.GITHUB_API_URL ?? "https://api.github.com", repo: env.GITHUB_REPOSITORY, token: env.HAGSTONE_GITHUB_TOKEN, fetch },
     event,
     sha: env.GITHUB_SHA ?? "",
-    items: itemsFromSarif(JSON.parse(await readFile(values.sarif, "utf8")), values.prefix),
+    items: itemsFromSarif(sarif, values.prefix),
+    notChecked: notCheckedFromSarif(sarif),
     exitCode: Number(values["exit-code"]),
     checkRun: values["check-run"] === "true",
     prComments: values["pr-comments"] === "true",
@@ -393,6 +441,8 @@ async function main(argv: string[]): Promise<number> {
       return cmdSbom(rest);
     case "engines":
       return cmdEngines(rest);
+    case "offline-db":
+      return cmdOfflineDb(rest);
     case "baseline":
       return cmdBaseline(rest);
     case "suppress":

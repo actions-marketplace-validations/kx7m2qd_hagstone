@@ -90,3 +90,17 @@ def lxml_safe():
 def defused():
     # ok: py-xxe
     return defusedxml.minidom.parseString(request.data).documentElement.tagName
+
+
+from xml.dom.pulldom import parseString as pull_parse_string
+from xml.sax import make_parser
+from xml.sax.handler import feature_external_ges
+
+
+@app.route("/parse", methods=["POST"])
+def parse_pulldom():
+    parser = make_parser()
+    parser.setFeature(feature_external_ges, True)
+    # ruleid: py-xxe
+    doc = pull_parse_string(request.data.decode("utf-8"), parser=parser)
+    return str(doc)

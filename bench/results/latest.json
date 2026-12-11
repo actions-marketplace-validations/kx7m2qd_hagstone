@@ -1,15 +1,15 @@
 {
   "pass": true,
   "precision": 1,
-  "recall": 0.987,
+  "recall": 0.992,
   "thresholds": {
     "precision": 0.95,
     "recall": 0.85
   },
   "totals": {
-    "labels": 79,
-    "findings": 78,
-    "tp": 78,
+    "labels": 119,
+    "findings": 118,
+    "tp": 118,
     "fp": 0,
     "fn": 1
   },
@@ -49,7 +49,28 @@
       "precision": 1,
       "recall": 1
     },
-    "DS-0002": {
+    "java-admin-route-without-auth": {
+      "tp": 1,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1,
+      "recall": 1
+    },
+    "java-admin-route-without-role-check": {
+      "tp": 1,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1,
+      "recall": 1
+    },
+    "java-client-controlled-authorization": {
+      "tp": 1,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1,
+      "recall": 1
+    },
+    "java-code-injection": {
       "tp": 1,
       "fp": 0,
       "fn": 0,
@@ -63,7 +84,28 @@
       "precision": 1,
       "recall": 1
     },
+    "java-csrf-disabled": {
+      "tp": 1,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1,
+      "recall": 1
+    },
+    "java-idor-unscoped-lookup": {
+      "tp": 1,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1,
+      "recall": 1
+    },
     "java-insecure-cookie": {
+      "tp": 1,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1,
+      "recall": 1
+    },
+    "java-jackson-polymorphic-typing": {
       "tp": 1,
       "fp": 0,
       "fn": 0,
@@ -78,6 +120,13 @@
       "recall": 1
     },
     "java-path-traversal": {
+      "tp": 2,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1,
+      "recall": 1
+    },
+    "java-regex-injection": {
       "tp": 1,
       "fp": 0,
       "fn": 0,
@@ -91,7 +140,35 @@
       "precision": 1,
       "recall": 1
     },
+    "java-ssrf": {
+      "tp": 2,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1,
+      "recall": 1
+    },
+    "java-stack-trace-exposure": {
+      "tp": 1,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1,
+      "recall": 1
+    },
     "java-trust-boundary": {
+      "tp": 1,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1,
+      "recall": 1
+    },
+    "java-unsafe-deserialization": {
+      "tp": 1,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1,
+      "recall": 1
+    },
+    "java-upload-client-filename": {
       "tp": 1,
       "fp": 0,
       "fn": 0,
@@ -119,7 +196,35 @@
       "precision": 1,
       "recall": 1
     },
+    "java-world-writable-permissions": {
+      "tp": 1,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1,
+      "recall": 1
+    },
     "java-xss": {
+      "tp": 1,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1,
+      "recall": 1
+    },
+    "js-admin-route-without-auth": {
+      "tp": 1,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1,
+      "recall": 1
+    },
+    "js-admin-route-without-role-check": {
+      "tp": 1,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1,
+      "recall": 1
+    },
+    "js-client-controlled-authorization": {
       "tp": 1,
       "fp": 0,
       "fn": 0,
@@ -134,7 +239,21 @@
       "recall": 1
     },
     "js-command-injection": {
-      "tp": 2,
+      "tp": 3,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1,
+      "recall": 1
+    },
+    "js-csrf-samesite-none": {
+      "tp": 1,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1,
+      "recall": 1
+    },
+    "js-idor-unscoped-lookup": {
+      "tp": 1,
       "fp": 0,
       "fn": 0,
       "precision": 1,
@@ -211,7 +330,7 @@
       "recall": 1
     },
     "js-sql-injection": {
-      "tp": 2,
+      "tp": 3,
       "fp": 0,
       "fn": 0,
       "precision": 1,
@@ -224,7 +343,21 @@
       "precision": 1,
       "recall": 1
     },
+    "js-stack-trace-exposure": {
+      "tp": 1,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1,
+      "recall": 1
+    },
     "js-unsafe-deserialization": {
+      "tp": 1,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1,
+      "recall": 1
+    },
+    "js-upload-client-filename": {
       "tp": 1,
       "fp": 0,
       "fn": 0,
@@ -239,6 +372,13 @@
       "recall": 1
     },
     "js-weak-random": {
+      "tp": 1,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1,
+      "recall": 1
+    },
+    "js-world-writable-permissions": {
       "tp": 1,
       "fp": 0,
       "fn": 0,
@@ -302,14 +442,14 @@
       "recall": 1
     },
     "pkg-new-package": {
-      "tp": 1,
+      "tp": 3,
       "fp": 0,
       "fn": 0,
       "precision": 1,
       "recall": 1
     },
     "pkg-new-version": {
-      "tp": 1,
+      "tp": 2,
       "fp": 0,
       "fn": 0,
       "precision": 1,
@@ -336,6 +476,27 @@
       "precision": 1,
       "recall": 1
     },
+    "py-admin-route-without-auth": {
+      "tp": 1,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1,
+      "recall": 1
+    },
+    "py-admin-route-without-role-check": {
+      "tp": 1,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1,
+      "recall": 1
+    },
+    "py-client-controlled-authorization": {
+      "tp": 1,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1,
+      "recall": 1
+    },
     "py-code-injection": {
       "tp": 1,
       "fp": 0,
@@ -344,7 +505,21 @@
       "recall": 1
     },
     "py-command-injection": {
-      "tp": 2,
+      "tp": 3,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1,
+      "recall": 1
+    },
+    "py-csrf-disabled": {
+      "tp": 1,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1,
+      "recall": 1
+    },
+    "py-idor-unscoped-lookup": {
+      "tp": 1,
       "fp": 0,
       "fn": 0,
       "precision": 1,
@@ -385,8 +560,29 @@
       "precision": 1,
       "recall": 1
     },
+    "py-regex-injection": {
+      "tp": 1,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1,
+      "recall": 1
+    },
     "py-sql-injection": {
+      "tp": 3,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1,
+      "recall": 1
+    },
+    "py-ssrf": {
       "tp": 2,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1,
+      "recall": 1
+    },
+    "py-stack-trace-exposure": {
+      "tp": 1,
       "fp": 0,
       "fn": 0,
       "precision": 1,
@@ -406,6 +602,13 @@
       "precision": 1,
       "recall": 1
     },
+    "py-upload-client-filename": {
+      "tp": 1,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1,
+      "recall": 1
+    },
     "py-weak-hash": {
       "tp": 1,
       "fp": 0,
@@ -414,6 +617,13 @@
       "recall": 1
     },
     "py-weak-random": {
+      "tp": 1,
+      "fp": 0,
+      "fn": 0,
+      "precision": 1,
+      "recall": 1
+    },
+    "py-world-writable-permissions": {
       "tp": 1,
       "fp": 0,
       "fn": 0,
@@ -456,7 +666,8 @@
     "wrongUnreachable": 0
   },
   "warnings": [
-    "trivy: 32 IaC hardening checks hidden (best practice, not an exposure); --include-hardening shows them",
+    "trivy: 33 IaC hardening checks hidden (best practice, not an exposure); --include-hardening shows them",
+    "pkgrisk: 1 package with a name close to a popular one not reported as typosquat, first published over 2 years ago (new releases are still checked): loadsh (like lodash)",
     "pkgrisk: 1 dependencies run install scripts (not reported individually)"
   ]
 }

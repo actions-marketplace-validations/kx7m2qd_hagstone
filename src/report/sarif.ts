@@ -1,4 +1,4 @@
-import { VULNERABLE_DEPENDENCY, type Finding, type Severity } from "../core/finding.js";
+import { UNMAINTAINED_DEPENDENCY, VULNERABLE_DEPENDENCY, type Finding, type Severity } from "../core/finding.js";
 import { TOOL_NAME, TOOL_URI, TOOL_VERSION } from "../version.js";
 import type { ScanResult } from "../scan.js";
 
@@ -28,6 +28,8 @@ export function toSarif(result: ScanResult): object {
   for (const f of result.findings) if (!rules.has(ruleKey(f))) rules.set(ruleKey(f), f);
   const ruleIndex = new Map([...rules.keys()].map((k, i) => [k, i]));
 
+  const notChecked = result.engines.flatMap((e) => (e.ok ? (e.unchecked ?? []) : []));
+
   return {
     $schema: "https://json.schemastore.org/sarif-2.1.0.json",
     version: "2.1.0",
@@ -42,12 +44,21 @@ export function toSarif(result: ScanResult): object {
               id: key,
               name: f.ruleId,
               // One rule covers every vulnerable package, so its text can't be any one finding's title.
-              shortDescription: { text: f.ruleId === VULNERABLE_DEPENDENCY ? "Dependency with known vulnerabilities" : f.title },
+              shortDescription: {
+                text:
+                  f.ruleId === VULNERABLE_DEPENDENCY
+                    ? "Dependency with known vulnerabilities"
+                    : f.ruleId === UNMAINTAINED_DEPENDENCY
+                      ? "Dependency no longer maintained"
+                      : f.title,
+              },
               fullDescription: {
                 text:
                   f.ruleId === VULNERABLE_DEPENDENCY
                     ? "A package version the project installs has published security advisories. Each result lists them and the lowest version that fixes them all."
-                    : f.category === "dependency"
+                    : f.ruleId === UNMAINTAINED_DEPENDENCY
+                      ? "A package the project installs is marked unmaintained by its advisory database. No known vulnerability, but future ones won't be fixed."
+                      : f.category === "dependency"
                       ? f.title
                       : f.message,
               },
@@ -60,15 +71,21 @@ export function toSarif(result: ScanResult): object {
           },
         },
         // Findings the baseline hides are left out entirely (GitHub doesn't document SARIF
-        // `suppressions`), so their alerts close; the counts go here for the job summary.
-        ...(result.baseline
+        // `suppressions`), so their alerts close; the counts go here for the job summary, with
+        // what the scan could not check.
+        ...(result.baseline || notChecked.length
           ? {
               properties: {
                 hagstone: {
-                  baselined: result.baseline.baselined,
-                  suppressed: result.baseline.suppressed,
-                  resurfaced: result.baseline.resurfaced,
-                  ...(result.baseline.stale ? { stale: result.baseline.stale.length } : {}),
+                  ...(result.baseline
+                    ? {
+                        baselined: result.baseline.baselined,
+                        suppressed: result.baseline.suppressed,
+                        resurfaced: result.baseline.resurfaced,
+                        ...(result.baseline.stale ? { stale: result.baseline.stale.length } : {}),
+                      }
+                    : {}),
+                  ...(notChecked.length ? { notChecked } : {}),
                 },
               },
             }
@@ -95,6 +112,7 @@ export function toSarif(result: ScanResult): object {
           properties: {
             severity: f.severity,
             ...(f.resurfaced ? { resurfaced: f.resurfaced } : {}),
+            ...(f.lowered ? { loweredReason: f.lowered.reason, originalSeverity: f.lowered.originalSeverity } : {}),
             ...(f.reachability
               ? {
                   reachability: f.reachability.status,

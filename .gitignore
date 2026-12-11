@@ -7,3 +7,4 @@ dist/
 
 # Local Claude Code / Headroom state
 .claude/
+web-dist/

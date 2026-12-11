@@ -41,3 +41,8 @@ app.use(
   // ok: js-insecure-cookie
   session({ secret: process.env.SESSION_SECRET, cookie: { secure: true, httpOnly: true } })
 );
+
+// ruleid: js-insecure-cookie
+app.use(session({ secret: process.env.SESSION_SECRET, resave: false, saveUninitialized: true }));
+// ok: js-insecure-cookie
+app.use(session({ secret: process.env.SESSION_SECRET, cookie: { secure: true, httpOnly: true } }));

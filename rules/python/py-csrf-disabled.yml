@@ -1,0 +1,60 @@
+rules:
+  - id: py-csrf-disabled
+    languages: [python]
+    severity: WARNING
+    message: >-
+      CSRF protection is turned off (Django `csrf_exempt`, Flask-WTF `csrf.exempt` or
+      `WTF_CSRF_ENABLED = False`). Any website a logged-in user visits can then make their browser
+      send this request with their session cookie. Keep CSRF on for anything a browser session can
+      reach. A webhook may be exempt if it verifies the sender's signature (HMAC) before acting.
+    metadata:
+      title: CSRF protection disabled
+      cwe: ["CWE-352: Cross-Site Request Forgery (CSRF)"]
+      owasp: ["A01:2021 - Broken Access Control"]
+      confidence: medium
+      severity: medium
+    pattern-either:
+      - patterns:
+          - pattern-either:
+              - pattern: |
+                  @csrf_exempt
+                  def $F(...):
+                    ...
+              - pattern: |
+                  @django.views.decorators.csrf.csrf_exempt
+                  def $F(...):
+                    ...
+              - pattern: |
+                  @$CSRF.exempt
+                  def $F(...):
+                    ...
+              - pattern: |
+                  @method_decorator(csrf_exempt, ...)
+                  class $C(...):
+                    ...
+          # A view limited to GET and HEAD changes nothing a forged request could reach.
+          - pattern-not: |
+              @require_safe
+              def $F(...):
+                ...
+          - pattern-not: |
+              @require_GET
+              def $F(...):
+                ...
+          - pattern-not: |
+              @require_http_methods(["GET"])
+              def $F(...):
+                ...
+          - pattern-not: |
+              @$B.route(..., methods=["GET"])
+              def $F(...):
+                ...
+          - pattern-not: |
+              @$B.get(...)
+              def $F(...):
+                ...
+          # Webhooks that check the sender's signature don't need CSRF.
+          - pattern-not-regex: (?i)(hmac|signature|construct_event|verify_webhook|webhook_secret|TokenAuthentication)
+      - pattern: csrf_exempt($VIEW)
+      - pattern: $APP.config["WTF_CSRF_ENABLED"] = False
+      - pattern: WTF_CSRF_ENABLED = False

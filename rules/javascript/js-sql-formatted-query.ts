@@ -53,3 +53,15 @@ function orders(db: { query: (s: string) => void }, userId: string, sort: string
   // ruleid: js-sql-formatted-query
   db.query('SELECT * FROM orders WHERE user_id = ' + id + " AND status = '" + status + "'");
 }
+
+class PopularityTask {
+  private workingTable = "popularity_work";
+  async cleanup(db: any) {
+    // ok: js-sql-formatted-query
+    await db.query(`DROP TABLE IF EXISTS ${this.workingTable} CASCADE`);
+  }
+  async lookup(db: any, name: string) {
+    // ruleid: js-sql-formatted-query
+    await db.query(`SELECT * FROM ${this.workingTable} WHERE name = '${name}'`);
+  }
+}

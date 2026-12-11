@@ -16,6 +16,25 @@ rules:
       confidence: medium
     mode: taint
     pattern-sources:
+      # aiohttp and Starlette/FastAPI handlers that take the raw request object.
+      - patterns:
+          - pattern-inside: |
+              def $AVIEW($AREQ, ...):
+                ...
+          - metavariable-regex:
+              metavariable: $AREQ
+              regex: ^(request|req)$
+          - pattern-either:
+              - pattern: await $AREQ.post()
+              - pattern: await $AREQ.json()
+              - pattern: await $AREQ.text()
+              - pattern: await $AREQ.read()
+              - pattern: await $AREQ.form()
+              - pattern: await $AREQ.body()
+              - pattern: $AREQ.query
+              - pattern: $AREQ.query_params
+              - pattern: $AREQ.match_info
+              - pattern: $AREQ.path_params
       # Routing-only attributes are decided by the URL map, not free attacker text.
       - patterns:
           - pattern: flask.request.$ATTR
@@ -40,6 +59,14 @@ rules:
       - pattern: flask.escape(...)
       - pattern: django.utils.html.escape(...)
       - pattern: django.utils.html.format_html(...)
+      # Django templates escape their context, like Flask's render_template.
+      - pattern: django.template.loader.render_to_string(...)
+      - pattern: django.template.loader.get_template(...).render(...)
+      - patterns:
+          - pattern-inside: |
+              $TPL = django.template.loader.get_template(...)
+              ...
+          - pattern: $TPL.render(...)
       - pattern: bleach.clean(...)
       - pattern: flask.jsonify(...)
       # Files, redirects and process output: not HTML built from the input (other rules cover
@@ -47,6 +74,16 @@ rules:
       - pattern: flask.send_file(...)
       - pattern: flask.send_from_directory(...)
       - pattern: flask.redirect(...)
+      # Redirect responses send a Location header, not a page (Starlette/FastAPI, Django).
+      - pattern: starlette.responses.RedirectResponse(...)
+      - pattern: fastapi.responses.RedirectResponse(...)
+      - pattern: RedirectResponse(...)
+      - pattern: django.shortcuts.redirect(...)
+      - pattern: django.http.HttpResponseRedirect(...)
+      # URL-encoding leaves no `<` or `"` to inject.
+      - pattern: urllib.parse.urlencode(...)
+      - pattern: urllib.parse.quote(...)
+      - pattern: urllib.parse.quote_plus(...)
       - pattern: subprocess.$RUN(...)
       - pattern: json.dumps(...)
       - pattern: int(...)
@@ -69,6 +106,26 @@ rules:
           - pattern-either:
               - pattern: return $X
               - pattern: return $X, ...
+          # FastAPI and Django Ninja serialise what a route returns to JSON (unless the route says
+          # `response_class=HTMLResponse`, the sink below). A route that declares its response schema
+          # (`response=`, `response_model=`) does the same in any framework.
+          - pattern-not-inside: |
+              @$APP.$ROUTE(..., response=$SCHEMA, ...)
+              def $F(...):
+                ...
+          - pattern-not-inside: |
+              @$APP.$ROUTE(..., response_model=$SCHEMA, ...)
+              def $F(...):
+                ...
+          - pattern-not-inside: |
+              from fastapi import $FA
+              ...
+          - pattern-not-inside: |
+              import fastapi
+              ...
+          - pattern-not-inside: |
+              from ninja import $NA
+              ...
           # Dicts and lists (including comprehensions) are serialized to JSON.
           - pattern-not: return {...}
           - pattern-not: return [...]
@@ -81,6 +138,7 @@ rules:
           # response constructors and Markup are the body sinks at the end.
           - pattern-not: return $FN(...)
           - pattern-not: return $FN(...), ...
+          - pattern-not: return await $FN(...)
           # Autoescaped templates, and response objects whose body is checked as its own sink below
           # (a sanitizer would also hide `Markup(...)` passed into them).
           - metavariable-pattern:
@@ -104,6 +162,15 @@ rules:
               ...
               return $X
           - focus-metavariable: $X
+      # A FastAPI route that says its response is HTML sends a returned string as the page.
+      - patterns:
+          - pattern-inside: |
+              @$APP.$ROUTE(..., response_class=HTMLResponse, ...)
+              def $F(...):
+                ...
+          - pattern: return $X
+          - pattern-not: return $T.TemplateResponse(...)
+          - focus-metavariable: $X
       # A returned string built by a call: `"<p>{}</p>".format(name)`, `str(...)`, `"".join(...)`.
       - patterns:
           - pattern-inside: |
@@ -116,6 +183,24 @@ rules:
           - pattern-either:
               - pattern: return $X
               - pattern: return $X, ...
+          # Serialised to JSON, as in the sink above.
+          - pattern-not-inside: |
+              @$APP.$ROUTE(..., response=$SCHEMA, ...)
+              def $F(...):
+                ...
+          - pattern-not-inside: |
+              @$APP.$ROUTE(..., response_model=$SCHEMA, ...)
+              def $F(...):
+                ...
+          - pattern-not-inside: |
+              from fastapi import $FA
+              ...
+          - pattern-not-inside: |
+              import fastapi
+              ...
+          - pattern-not-inside: |
+              from ninja import $NA
+              ...
           # Dicts and lists are sent as JSON, even when they hold `str(...)` values.
           - pattern-not: return {...}
           - pattern-not: return [...]
@@ -137,14 +222,21 @@ rules:
           - pattern-either:
               - patterns:
                   - pattern: flask.make_response($X, ...)
+                  - pattern-not: flask.make_response(flask.render_template(...), ...)
                   - pattern-not: flask.make_response(($B, $H), ...)
                   - pattern-not: flask.make_response(($B, $S, $H), ...)
               - pattern: flask.make_response(($X, ...))
-              - pattern: flask.Response($X, ...)
+              # A response sent with a type browsers don't render as a page (CSV, JSON, plain text).
+              - patterns:
+                  - pattern: flask.Response($X, ...)
+                  - pattern-not: flask.Response($X, ..., mimetype="=~/^(?i)(?!.*(html|xml|svg)).+$/", ...)
+                  - pattern-not: flask.Response($X, ..., content_type="=~/^(?i)(?!.*(html|xml|svg)).+$/", ...)
               - pattern: flask.render_template_string($X, ...)
               - pattern: markupsafe.Markup($X)
               - pattern: flask.Markup($X)
-              - pattern: django.http.HttpResponse($X, ...)
+              - patterns:
+                  - pattern: django.http.HttpResponse($X, ...)
+                  - pattern-not: django.http.HttpResponse($X, ..., content_type="=~/^(?i)(?!.*(html|xml|svg)).+$/", ...)
               - pattern: django.utils.safestring.mark_safe($X)
               - pattern: starlette.responses.HTMLResponse($X, ...)
               - pattern: fastapi.responses.HTMLResponse($X, ...)

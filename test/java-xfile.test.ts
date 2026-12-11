@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { calledElsewhere, collectCalls, declarations, injectedSink, ownParamSource, newCallIndex, newTypeInfo, parseTypes, relatedTypes, relocate, ruleSections, type SinkSummary } from "../src/engines/java-xfile.js";
+import { calledElsewhere, callersOf, collectCalls, declarations,
+  declarationsWithLines, injectedSink, isRequestRule, ownParamSource, newCallIndex, newTypeInfo, parseTypes, relatedTypes, relocate, ruleSections, type SinkSummary } from "../src/engines/java-xfile.js";
 
 describe("parseTypes", () => {
   it("reads package, classes and supertypes, ignoring generics and comments", () => {
@@ -39,6 +40,12 @@ class C extends HttpServlet {}`);
     const many = parseTypes(Array.from({ length: 3000 }, (_, i) => `class T${i} extends HttpServlet {}`).join("\n"));
     expect(relatedTypes("T7", many)).toEqual(["T7"]);
   });
+});
+
+describe("isRequestRule", () => {
+  const rule = (extra = "") => `rules:\n  - id: r\n    metadata:\n      cwe: [x]\n${extra}    mode: taint\n    pattern-sources:\n      - pattern: (HttpServletRequest $REQ).getParameter(...)\n`;
+  it("joins taint rules with request sources", () => expect(isRequestRule(rule())).toBe(true));
+  it("lets a narrow-source rule opt out", () => expect(isRequestRule(rule("      xfile: false\n"))).toBe(false));
 });
 
 describe("ruleSections", () => {
@@ -120,6 +127,10 @@ describe("calledElsewhere", () => {
     expect(idx.calls.has("util")).toBe(false);
     expect(idx.calls.has("List")).toBe(false);
   });
+  it("lists the files a later summary round has to rescan: callers through a related type only", () => {
+    expect(callersOf(idx, types, "OrderRepo", "findByName")).toEqual(["web/OrderController.java"]);
+    expect(callersOf(idx, types, "OrderRepo", "neverCalled")).toEqual([]);
+  });
 });
 
 describe("declarations", () => {
@@ -138,6 +149,10 @@ describe("declarations", () => {
 
   it("finds a single declaration", () => {
     expect(declarations(md5, "other")).toEqual([[]]);
+  });
+
+  it("gives each overload's line, so a summary can pin the overload it came from", () => {
+    expect(declarationsWithLines(md5, "getHashString").map((d) => [d.line, d.params.length])).toEqual([[2, 1], [3, 1], [5, 2], [7, 2]]);
   });
 });
 

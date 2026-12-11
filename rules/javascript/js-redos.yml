@@ -3,13 +3,14 @@ rules:
     languages: [javascript, typescript]
     severity: WARNING
     message: >-
-      A regular expression is built from request data (ReDoS / regex injection). An attacker sends a
-      pattern like `(a+)+$` that takes exponential time to match; Node runs regexes on the single
-      event loop thread, so one request freezes the whole server. Escape user input before
-      building a regex (`_.escapeRegExp`, `s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')`), or use
-      plain string methods (`includes`, `startsWith`) instead.
+      A regular expression is built from request data (regex injection), or a regex with a nested
+      quantifier such as `([0-9]+)+` is run on request data (ReDoS). Such regexes take exponential
+      time on a crafted input (`(a+)+$` against `aaaa…!`), and Node runs regexes on the single event
+      loop thread, so one request freezes the whole server. Escape user input before building a
+      regex (`_.escapeRegExp`, `s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')`); remove nested
+      quantifiers (`([0-9]+)+` → `[0-9]+`), or use plain string methods (`includes`, `startsWith`).
     metadata:
-      title: Regular expression built from user input (ReDoS)
+      title: Regular expression denial of service (ReDoS)
       cwe: ["CWE-1333: Inefficient Regular Expression Complexity"]
       owasp: ["A03:2021 - Injection"]
       confidence: medium
@@ -20,12 +21,23 @@ rules:
               - pattern-inside: function ($REQ, $RES, ...) {...}
               - pattern-inside: function $F($REQ, $RES, ...) {...}
               - pattern-inside: ($REQ, $RES, ...) => {...}
+          # Named like a request: `(modal, data) => modal.body` is a dialog, not a handler.
+          - metavariable-regex:
+              metavariable: $REQ
+              regex: (?i)^_*(req|request|r|httpreq|httprequest|incomingrequest|event)$
           - pattern-either:
               - pattern: $REQ.query
               - pattern: $REQ.body
               - pattern: $REQ.params
               - pattern: $REQ.headers
               - pattern: $REQ.cookies
+          # A function that merely has two parameters isn't a handler: `entityManager.query(sql)` is a call, and
+          # Express request fields are never called.
+          - pattern-not-inside: $REQ.query(...)
+          - pattern-not-inside: $REQ.body(...)
+          - pattern-not-inside: $REQ.params(...)
+          - pattern-not-inside: $REQ.headers(...)
+          - pattern-not-inside: $REQ.cookies(...)
     pattern-sanitizers:
       - pattern-either:
           - pattern: _.escapeRegExp(...)
@@ -40,4 +52,35 @@ rules:
           - pattern-either:
               - pattern: new RegExp($X, ...)
               - pattern: RegExp($X, ...)
+          - focus-metavariable: $X
+      # A fixed regex with a nested quantifier (`(x+)+`, `(x*)*`, `(x+){2,}`) matched against request
+      # data: catastrophic backtracking on a crafted input, with no regex injection needed.
+      - patterns:
+          - pattern-either:
+              - patterns:
+                  - pattern-either:
+                      - pattern: $RE.test($X)
+                      - pattern: $RE.exec($X)
+                      - pattern: $X.match($RE)
+                  - metavariable-regex:
+                      metavariable: $RE
+                      regex: ^/.*\((?:[^()\\]|\\.)*[+*]\)[+*{].*/[a-z]*$
+              - patterns:
+                  - pattern-either:
+                      - pattern-inside: |
+                          const $V = $RE;
+                          ...
+                      - pattern-inside: |
+                          let $V = $RE;
+                          ...
+                      - pattern-inside: |
+                          var $V = $RE;
+                          ...
+                  - pattern-either:
+                      - pattern: $V.test($X)
+                      - pattern: $V.exec($X)
+                      - pattern: $X.match($V)
+                  - metavariable-regex:
+                      metavariable: $RE
+                      regex: ^/.*\((?:[^()\\]|\\.)*[+*]\)[+*{].*/[a-z]*$
           - focus-metavariable: $X

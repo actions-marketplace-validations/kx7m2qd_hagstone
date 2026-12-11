@@ -88,7 +88,105 @@ export function normalizeTrivy(
     }
   }
 
-  return { findings, hiddenHardening };
+  return { findings: groupSensitiveConfigMaps(groupSecretEnv(findings)), hiddenHardening };
+}
+
+/** Key names that hold credentials. KSV-01010 also fires on `kafka.bootstrap.servers` and the like. */
+const CREDENTIAL_KEY = /pass|pwd|secret|token|credential|private|api[-_.]?key|access[-_.]?key|auth|cert|salt|session|cookie|signing|encrypt/i;
+
+/**
+ * KSV-01010 ("ConfigMap with sensitive content") on the same keys in many manifests (one per platform:
+ * knative, kubernetes, minikube, openshift) is one issue: reported once, naming the other files. When
+ * none of the flagged keys names a credential, it is lowered one level with the reason. Exported for tests.
+ */
+export function groupSensitiveConfigMaps(findings: Finding[]): Finding[] {
+  const out: Finding[] = [];
+  const byKeys = new Map<string, { first: Finding; others: string[] }>();
+  for (const f of findings) {
+    const keys = f.ruleId === "KSV-01010" ? /value\(s\) '\{([^}]*)\}'/.exec(f.message)?.[1] : undefined;
+    if (keys === undefined) {
+      out.push(f);
+      continue;
+    }
+    const g = byKeys.get(keys);
+    if (g) {
+      if (g.first.location.path !== f.location.path) g.others.push(f.location.path);
+      continue;
+    }
+    byKeys.set(keys, { first: f, others: [] });
+    out.push(f);
+  }
+  for (const [keys, { first, others }] of byKeys) {
+    const files = [...new Set(others)];
+    if (files.length)
+      first.message += ` The same keys are flagged in ${files.length} other file${files.length === 1 ? "" : "s"}: ${files.slice(0, 5).join(", ")}${files.length > 5 ? ` and ${files.length - 5} more` : ""}.`;
+    const names = keys.split(",").map((k) => k.trim().replace(/^"|"$/g, "")).filter(Boolean);
+    if (names.length && !names.some((n) => CREDENTIAL_KEY.test(n)) && first.severity !== "low" && first.severity !== "info") {
+      first.lowered = {
+        reason: `The flagged key${names.length === 1 ? "" : "s"} (${names.slice(0, 5).join(", ")}) name${names.length === 1 ? "s" : ""} a setting such as an address, not a credential. Lowered one level; if the value is a password or token, move it to a Secret.`,
+        originalSeverity: first.severity,
+      };
+      first.severity = first.severity === "critical" ? "high" : first.severity === "high" ? "medium" : "low";
+    }
+  }
+  return out;
+}
+
+/**
+ * DS-0031 ("secret passed in ENV/ARG") is reported once per variable, so one `ENV` instruction setting
+ * three secrets gives three identical findings on one line. They become one, naming each variable.
+ */
+function groupSecretEnv(findings: Finding[]): Finding[] {
+  const out: Finding[] = [];
+  const byLine = new Map<string, Finding>();
+  for (const f of findings) {
+    if (f.ruleId !== "DS-0031") {
+      out.push(f);
+      continue;
+    }
+    const key = `${f.location.path}\u0000${f.location.startLine}`;
+    const name = /secret env "([^"]+)"/.exec(f.message)?.[1];
+    const first = byLine.get(key);
+    if (!first) {
+      byLine.set(key, f);
+      out.push(f);
+      continue;
+    }
+    if (name && !first.message.includes(`"${name}"`)) {
+      first.message = first.message.replace(/secret env "([^"]+)"/, (m) => `${m.slice(0, -1)}", "${name}"`);
+    }
+  }
+  return out;
+}
+
+/**
+ * Trivy runs its Kubernetes checks (KSV-*) on any YAML whose `kind` looks like a Kubernetes object.
+ * Halo's own RBAC files are `apiVersion: v1alpha1` / `kind: Role`, which Kubernetes would reject;
+ * reporting a "critical" wildcard Role there is noise. True when the YAML document at `line`
+ * declares an apiVersion that no Kubernetes cluster serves. Unknown or templated values: false.
+ */
+export function isNonKubernetesDoc(text: string, line: number): boolean {
+  const lines = text.split(/\r?\n/);
+  let start = 0;
+  let end = lines.length;
+  for (let i = 0; i < lines.length; i++) {
+    if (!/^---(\s|$)/.test(lines[i] ?? "")) continue;
+    if (i < line - 1) start = i + 1;
+    else {
+      end = i;
+      break;
+    }
+  }
+  for (const l of lines.slice(start, end)) {
+    const m = /^apiVersion:\s*["']?([^"'\s#]+)["']?\s*(#.*)?$/.exec(l);
+    const v = m?.[1];
+    if (!v) continue;
+    if (!/^[\w.-]+(\/[\w.-]+)?$/.test(v)) return false;
+    const group = v.includes("/") ? v.slice(0, v.indexOf("/")) : "";
+    if (!group) return v !== "v1";
+    return !(/\.k8s\.io$/.test(group) || /^(apps|batch|policy|autoscaling|extensions)$/.test(group) || group.includes("."));
+  }
+  return false;
 }
 
 // ---------- the sanitized copy ----------
@@ -240,10 +338,27 @@ export async function runTrivy(bin: string, root: string, ignores: string[], opt
     );
     if (res.code !== 0) throw new Error(`trivy exited ${res.code}: ${res.stderr.trim().slice(-500)}`);
     const report = JSON.parse(res.stdout || "{}") as TrivyReport;
-    const { findings, hiddenHardening } = normalizeTrivy(report, await loadHardeningPolicy(), opts);
+    const normalized = normalizeTrivy(report, await loadHardeningPolicy(), opts);
+    const { hiddenHardening } = normalized;
+    const texts = new Map<string, string | undefined>();
+    const textOf = async (rel: string) => {
+      if (!texts.has(rel)) texts.set(rel, await readFile(join(root, rel), "utf8").catch(() => undefined));
+      return texts.get(rel);
+    };
+    const findings: Finding[] = [];
+    let notKubernetes = 0;
+    for (const f of normalized.findings) {
+      const text = f.ruleId.startsWith("KSV") && /\.ya?ml$/i.test(f.location.path) ? await textOf(f.location.path) : undefined;
+      if (text !== undefined && isNonKubernetesDoc(text, f.location.startLine)) notKubernetes++;
+      else findings.push(f);
+    }
     const warnings = hiddenHardening
       ? [`trivy: ${hiddenHardening} IaC hardening check${hiddenHardening === 1 ? "" : "s"} hidden (best practice, not an exposure); --include-hardening shows them`]
       : [];
+    if (notKubernetes)
+      warnings.push(
+        `trivy: ${notKubernetes} Kubernetes check${notKubernetes === 1 ? "" : "s"} left out: the YAML declares an apiVersion Kubernetes doesn't serve (an app's own Role-like format)`,
+      );
     return { findings, warnings };
   } finally {
     await rm(work, { recursive: true, force: true });

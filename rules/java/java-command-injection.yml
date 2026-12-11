@@ -68,7 +68,27 @@ rules:
       - pattern: (Runtime $R).exec(...)
       - pattern: Runtime.getRuntime().exec(...)
       - pattern: java.lang.Runtime.getRuntime().exec(...)
-      - pattern: new ProcessBuilder(...)
-      - pattern: new java.lang.ProcessBuilder(...)
-      - pattern: (ProcessBuilder $PB).command(...)
+      # ProcessBuilder runs a program directly, without a shell. Input is dangerous as the program,
+      # as a list we can't see into, or as a positional argument (`convert <file>`: a value like
+      # `-write /etc/x` becomes an option). The value right after a flag (`"--text", text`,
+      # `"-i", path`) is taken as that flag's value, so it is left out.
+      - patterns:
+          - pattern-either:
+              - pattern: new ProcessBuilder(..., $ARG, ...)
+              - pattern: new java.lang.ProcessBuilder(..., $ARG, ...)
+              - pattern: (ProcessBuilder $PB).command(..., $ARG, ...)
+          - pattern-not: new ProcessBuilder(..., "=~/^-/", $ARG, ...)
+          - pattern-not: new java.lang.ProcessBuilder(..., "=~/^-/", $ARG, ...)
+          - pattern-not: (ProcessBuilder $PB).command(..., "=~/^-/", $ARG, ...)
+          - focus-metavariable: $ARG
+      # A shell parses its arguments as a command line: every argument counts, `-c` included.
+      - patterns:
+          - pattern-either:
+              - pattern: new ProcessBuilder("$SH", ..., $ARG, ...)
+              - pattern: new java.lang.ProcessBuilder("$SH", ..., $ARG, ...)
+              - pattern: (ProcessBuilder $PB).command("$SH", ..., $ARG, ...)
+          - metavariable-regex:
+              metavariable: $SH
+              regex: (?i)^(.*[/\\])?(sh|bash|zsh|ksh|dash|ash|cmd|cmd\.exe|powershell|powershell\.exe|pwsh)$
+          - focus-metavariable: $ARG
       - pattern: (ProcessBuilder $PB).environment().put(...)

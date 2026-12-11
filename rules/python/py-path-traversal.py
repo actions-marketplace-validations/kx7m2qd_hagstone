@@ -126,3 +126,15 @@ def invite(request):
     p = pathlib.Path(request.GET.get("f"))
     # ruleid: py-path-traversal
     return p.exists()
+
+
+def cached_speech(request):
+    name = hashlib.sha256(request.POST.get("text").encode()).hexdigest()
+    # ok: py-path-traversal
+    return open(f"{UPLOADS}/{name}.mp3").read()
+
+
+def hashed_folder(request):
+    name = hashlib.sha256(request.POST.get("text").encode()).hexdigest()
+    # ruleid: py-path-traversal
+    return open(os.path.join(UPLOADS, name, request.GET.get("part"))).read()

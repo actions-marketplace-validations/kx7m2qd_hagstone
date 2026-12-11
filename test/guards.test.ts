@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Finding } from "../src/core/finding.js";
-import { applyCertificateChecks, applyCsrfContext, applyFixedMessages, applyGuards, applyOperatorCommands } from "../src/core/guards.js";
+import { applyCertificateChecks, applyCsrfContext, applyFixedMessages, applyGuards, applyOperatorCommands, applyPurpose } from "../src/core/guards.js";
 
 const finding = (ruleId: string, path: string, line: number, snippet: string): Finding => ({
   id: `${ruleId}:${path}:${line}`,
@@ -543,5 +543,40 @@ describe("CSRF-exempt views where a forged request gains nothing", () => {
       dispatcher("@unknown_guard"),
     ])
       expect(await severity(source), source).toBe("medium");
+  });
+});
+
+describe("a weak hash that only names a rate-limit counter", () => {
+  let root: string;
+  beforeAll(async () => {
+    root = await mkdtemp(join(tmpdir(), "hagstone-counter-"));
+  });
+  afterAll(async () => {
+    await rm(root, { recursive: true, force: true });
+  });
+
+  const severity = async (body: string[]) => {
+    await writeFile(join(root, "m.py"), ["def authorize_login(email, password):", ...body.map((l) => `    ${l}`), ""].join("\n"));
+    const line = body.findIndex((l) => l.includes("hexdigest")) + 2;
+    const f = finding("py-weak-hash", "m.py", line, "h = hashlib.sha1(...)");
+    await applyPurpose([f], root);
+    return f.severity;
+  };
+  const salted = "salted = (email + settings.SECRET_KEY).encode()";
+  const digest = "h = hashlib.sha1(salted).hexdigest()";
+
+  it("lowers it", async () => {
+    expect(await severity([salted, digest, "", 'return TokenBucket.authorize(f"pw-{h}", 20, 3600)'])).toBe("low");
+  });
+
+  it("keeps it when the digest goes anywhere else, or is of a password", async () => {
+    for (const body of [
+      [salted, digest, 'save(h)', 'return TokenBucket.authorize(f"pw-{h}", 20, 3600)'],
+      [salted, digest, "return h"],
+      [salted, digest],
+      [salted, digest, 'return sign_token(f"pw-{h}")'],
+      ["salted = (password + settings.SECRET_KEY).encode()", digest, 'return TokenBucket.authorize(f"pw-{h}", 20, 3600)'],
+    ])
+      expect(await severity(body), body.join(" | ")).toBe("medium");
   });
 });

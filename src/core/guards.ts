@@ -596,6 +596,31 @@ async function useContext(f: Finding, root: string): Promise<{ near: string; who
   };
 }
 
+/**
+ * A digest whose every use is the name of a rate-limit counter (`TokenBucket.authorize(f"pw-{h}", ...)`).
+ * Returns the first such line. Not for a digest of a password or one-time code: a weak hash of those
+ * must not sit in a counter store.
+ */
+function counterName(lines: Lines, at: number): string | undefined {
+  const assigned = /^(\s*)(\w+)\s*=\s*hashlib\.\w+\(\s*(\w+)?.*\.hexdigest\(\)\s*$/.exec(lines[at] ?? "");
+  if (!assigned) return undefined;
+  const [, pad, name, input] = assigned;
+  const source = [lines[at]!, ...lines.slice(regionStart(lines, at), at).filter((l) => input && new RegExp(`^\\s*${input}\\s*=`).test(l))];
+  if (source.some((l) => /passw|passwd|pwd|(?<![a-z])otp/i.test(l))) return undefined;
+  const use = new RegExp(`(?<![\\w.])${name}\\b`);
+  const counter = new RegExp(`(?:bucket|rate_?limit|throttl)[\\w.]*\\(\\s*f["'][\\w:.-]*\\{${name}\\}["']`, "i");
+  let first: string | undefined;
+  for (let i = at + 1; i < lines.length; i++) {
+    const line = lines[i]!;
+    if (!line.trim()) continue;
+    if (!line.startsWith(pad!)) break;
+    if (!use.test(line)) continue;
+    if (!counter.test(line)) return undefined;
+    first ??= line.trim();
+  }
+  return first;
+}
+
 async function purposeReason(f: Finding, root: string): Promise<string | undefined> {
   const weakHash = WEAK_HASH.test(f.ruleId);
   if (!weakHash && !WEAK_RANDOM.test(f.ruleId)) return undefined;
@@ -605,6 +630,12 @@ async function purposeReason(f: Finding, root: string): Promise<string | undefin
   // HTTP Digest authentication (RFC 2617/7616) computes HA1/HA2 with MD5: the protocol fixes the hash.
   if (weakHash && /realm/i.test(ctx.whole) && /\b(?:ha1|ha2|cnonce|nonce)\b/i.test(ctx.whole))
     return "Part of HTTP Digest authentication, which the protocol (RFC 2617) defines with MD5; the server decides the algorithm. Lowered one level; prefer servers that offer SHA-256 Digest or another scheme.";
+  if (weakHash) {
+    const abs = isAbsolute(f.location.path) ? f.location.path : join(root, f.location.path);
+    const counter = counterName((await linesOf(abs)) ?? [], f.location.startLine - 1);
+    if (counter)
+      return `The digest only names a rate-limit counter: \`${counter.slice(0, MAX_REASON_SNIPPET)}\`. Collisions would make two callers share a limit. Lowered one level.`;
+  }
   if (SECURITY_USE.test(text)) return undefined;
   const use = (weakHash ? NON_SECURITY_HASH : NON_SECURITY_RANDOM).exec(text)?.[0];
   if (!use) return undefined;
